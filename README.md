@@ -87,6 +87,19 @@ right away, with the correct COM port:
 avrdude -p atmega32u4 -c avr109 -P COM7 -b 57600 -D -U flash:w:LPTUSB.hex:i
 ```
 
+### Hidden Game Saves tab (memory cards)
+
+GSPro has a **Game Saves** tab for copying saves between the PS1 memory card
+and the PC (`.psx` files), but Datel hid it. To show it, **double-click the
+invisible button in the bottom-left corner** of the *System Information* tab:
+
+![Double-click the bottom-left corner of the System Information tab](docs/gamesaves-button.png)
+
+The tab then appears next to the others (once per session). It offers
+*Re-Read Card*, *Copy ->*, *<- Copy* and *Delete*. This feature has not been
+tested with LPTUSB yet, so try it with a memory card that holds nothing
+important.
+
 ## Settings (`LPTUSB.ini`)
 
 | Setting | Default | Meaning |
@@ -142,7 +155,8 @@ python tools/patch_exe.py "GSPro Modded.exe" "gspro/GSPro USB.exe"
 ## Known limitations
 
 - Tested: connecting, downloading and uploading codes, video grab.
-- Not yet tested: memory cards and cartridge upgrade (flashing).
+- Not yet tested: memory cards (the hidden Game Saves tab) and cartridge
+  upgrade (flashing).
 - Only for V3 cartridges on the parallel port. Older boards with a
   "Comms Link" card do not work.
 
