@@ -1,0 +1,145 @@
+# Datel V3 parallel port protocol (extracted from GSPro)
+
+Found by disassembling `GSPro Modded.exe` (Datel PSX Utilities 1.05). Addresses
+refer to that exe.
+
+## Two connection modes
+
+| Mode | Flag `0x41df18` | Hardware | Port |
+|---|---|---|---|
+| 0 | `0` | **V3 cartridge via parallel port** | LPT base from BIOS (`0x408`) |
+| 1 | `1` | Old V2 boards via ISA "Comms Link" card | `0x300`/`0x310`/`0x320`/`0x330` |
+
+For a V3 cartridge only mode 0 matters.
+
+## Port address (important for Windows 11)
+
+`0x40ab50` reads the LPT1 address with `ReadProcessMemory(GetCurrentProcess(), 0x408, buf, 2)`
+from the BIOS data area. On Windows 11 this fails (tested: `ok=0`), so the address
+ends up random. **LPTUSB.dll intercepts this call and returns `0x378`.**
+Data = base, status = base + 1. Control (base + 2) is never used in mode 0.
+
+## Lines used
+
+| DB25 | Signal | Direction | Function |
+|---|---|---|---|
+| 2–5 | D0–D3 | PC → cartridge | nibble |
+| 6 | D4 | PC → cartridge | "valid" flag from the PC |
+| 15 | ERROR | cartridge → PC | "valid" flag from the cartridge (status bit 3) |
+| 13 | SLCT | cartridge → PC | nibble bit 0 (status bit 4) |
+| 12 | PE | cartridge → PC | nibble bit 1 (status bit 5) |
+| 10 | ACK | cartridge → PC | nibble bit 2 (status bit 6) |
+| 11 | BUSY | cartridge → PC | nibble bit 3 (status bit 7, inverted by the PC hardware; GSPro undoes that with `xor 0x80`) |
+| 18–25 | GND | | |
+
+D5–D7 are always written as 0. The control lines (1, 14, 16, 17) are not used.
+
+> This differs from the problemkaputt pinout (which describes older boards with
+> a Comms Link). On the V3, pins 12, 13 and 15 are required.
+
+## Nibble exchange (`0x40abfb`)
+
+Full duplex: every nibble the PC sends returns a nibble.
+
+```
+out(data, (n & 0x0F) | 0x10)          ; nibble + flag
+wait until status bit3 (pin 15) = 1   ; cartridge has its nibble ready
+in(status) -> reply = ((s & 0xF0) ^ 0x80) >> 4
+out(data, 0)                          ; clear flag
+wait until status bit3 (pin 15) = 0
+```
+
+Variants with a timeout: `0x40aca1` (100 attempts) and `0x40ade1` (100 × `Sleep(1)`).
+Wait loops without a timeout are aborted via `_kbhit()`.
+
+## Byte (`0x40b00f`)
+
+Two nibbles, **high nibble first**: `reply = (exchange(b >> 4) << 4) | exchange(b & 0x0F)`.
+
+32-bit values (`0x40b2fc`, `0x40b33a`) are sent as 4 bytes, **MSB first**.
+
+## Connecting (`0x40b13a`, `0x40b061`)
+
+1. Synchronise: send nibble `3` (with timeout) until the cartridge responds.
+2. Send `'G'` (0x47) until the reply is `'g'` (0x67).
+3. Send `'T'` (0x54); expect `'t'` (0x74).
+
+This is the same scheme as the Datel/Interact N64 GameShark (compare hcs64/gs_libusb).
+
+## Timing
+
+GSPro does not use a clock (no `GetTickCount`/`timeGetTime`). Timeouts are
+counters, sometimes with `Sleep(1)`. A slower link (USB, ~1 ms per read)
+therefore causes no false timeouts. It only makes things slower.
+
+## Fast mode (`Fast=1`, default)
+
+With individual register access a nibble costs 3–4 USB reads, so a byte takes
+about 6–8 ms. LPTUSB.dll therefore redirects GSPro's two byte functions to the
+firmware command `'X' byte tmo`: the Pro Micro performs both nibble handshakes
+itself and returns `reply, ok`. That is 1 USB round trip per byte.
+
+| GSPro function | Original behaviour | Redirected to |
+|---|---|---|
+| `0x40b00f` (125 call sites) | waits forever (`_kbhit` aborts) | `'X' b 0` (forever; the DLL aborts after 30 s with `0x1B`) |
+| `0x40b0fa` (while connecting) | short timeout (100 attempts) | `'X' b 5` (5 ms per step) |
+
+- If GSPro is in mode 1 (ISA Comms Link), the redirect simply calls the
+  original comms routine (`0x40af4d` / `0x40afa1`).
+- The DLL first checks the first 11 bytes of both functions. With a different
+  exe nothing is patched.
+- Single nibble calls during synchronisation (`0x40aca1`) still go through the
+  registers. That is only a handful of times per connection.
+- `Fast=0` in `LPTUSB.ini` disables this (everything through the registers).
+
+## Block mode (`Block=1`, default, firmware LPTUSB4)
+
+The DLL uses the **return address** to recognise which loop in GSPro is calling
+`0x40b00f`.
+
+**Receive** (`'B' lo hi` → n data bytes + 1 status byte): loops that keep sending
+`0` and store the reply. The DLL reads the loop counter from GSPro's stack frame
+(via the frame pointer), fetches up to 4096 bytes at once, and then returns them
+one by one.
+
+| Return address | Counter | What |
+|---|---|---|
+| `0x40a09a`, `0x41544d` | `[ebp+0xC]` (counting down) | to file (`fputc`) |
+| `0x40327b`, `0x403229`, `0x4077dd`, `0x40bfad`, `0x410773` | `[ebp+a] - [ebp+b]` | to buffer / skip |
+| `0x406abf`, `0x406b49` | `0x40` / `0x14` minus index | fixed length |
+
+**Send** (`'S' lo hi data…`, max 256, no reply): loops that ignore the reply
+(`add esp,4` and jump back). The DLL collects the bytes and sends them as one
+block. Before any other port access the buffer is flushed first, so the order
+is always preserved.
+
+| Return address | What |
+|---|---|
+| `0x4094fe`, `0x409c01` | file → cartridge, checksum `& 0xFFF` (code list) |
+| `0x40a1e8`, `0x403048` | file → cartridge |
+| `0x406a66`, `0x407762`, `0x407bd6`, `0x407e81`, `0x408297`, `0x407f58` | names / buffers |
+
+**Grab Video Image** (`0x408b89`) fetches the whole VRAM (1024 × 512). Per row,
+`x < width` pixels of 2 bytes (16 bit) or 3 bytes (24 bit); only for 24 bit are
+they followed by 64 × 2 padding bytes (`cmp [ebp+0x14],0x18 / jne 0x408d4a`).
+These 7 call sites form one group; the DLL fetches the rest of the row as a
+block each time.
+
+**All send sites** are found automatically with
+`tools/analyse/gen_sites_h.py` → `shim/gs_sites.h` (52 sites + 9 callers of the
+32-bit send function `0x40b2fc`). The cartridge upgrade (`0x40e000`–`0x40ffff`)
+is deliberately skipped; the DLL also checks a few stack frames up for that.
+
+Measured: ~258 µs per byte in both directions (4096 bytes in 1055 ms; a VRAM row
+of 2048 bytes in 528 ms).
+
+## Tests
+
+`tests/sim_firmware.cpp` compiles the firmware on the PC with an emulated
+Arduino and a fake cartridge. It tests all 256 byte values in fast mode,
+register mode with GSPro's own decoding, block receive and send, the timeout
+and aborting:
+
+```
+g++ -std=c++17 -o /tmp/lptsim tests/sim_firmware.cpp && /tmp/lptsim
+```
