@@ -288,8 +288,12 @@ internal sealed class MainForm : Form
         _memButton.Enabled = true;               // the window itself also works offline
         _beginButton.Enabled = !_busy && connected;
         _sizeBox.Enabled = !_busy;
-        foreach (var b in _searchButtons)
-            b.Enabled = !_busy && connected && _search is { Count: > 0 };
+        for (int i = 0; i < _searchButtons.Length; i++)
+        {
+            bool valueOrRange = i >= 4;   // Value, Ranged: also without Begin, as in X-Link
+            _searchButtons[i].Enabled = !_busy && connected &&
+                (valueOrRange || _search is { Count: > 0, NeedsValue: false });
+        }
         _cancelButton.Enabled = _busy;
         UseWaitCursor = _busy;
         BusyChanged?.Invoke();
@@ -606,7 +610,23 @@ internal sealed class MainForm : Form
 
     private async Task SearchStepAsync(SearchOp op)
     {
-        if (_search is not { } search) return;
+        var search = _search;
+        if (search is null || search.Count == 0)
+        {
+            // as X-Link: Value / Ranged can start a search without Begin (one 2 MB read instead of two)
+            if (op is not (SearchOp.Value or SearchOp.Range)) return;
+            if (!_beginExplained)
+            {
+                if (MessageBox.Show(this,
+                        "This first search reads all 2 MB of PS1 RAM. The cartridge is slow at this (about 3.5 KB/s), " +
+                        "so it takes about 10 minutes. After that only the addresses that are left are read, which takes seconds." +
+                        Environment.NewLine + Environment.NewLine + "The game must be running (not the Xplorer menu).",
+                        op == SearchOp.Value ? "Value" : "Ranged", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                    return;
+                _beginExplained = true;
+            }
+            search = MemorySearch.StartWithoutSnapshot(SelectedSize);
+        }
         uint a = 0, b = 0;
         if (op is SearchOp.Value or SearchOp.Range)
         {
@@ -636,6 +656,7 @@ internal sealed class MainForm : Form
             var secs = sw.Elapsed.TotalSeconds;
             return () =>
             {
+                _search = search;
                 ShowResults();
                 SetStatus($"{op}: {was:N0} -> {search.Count:N0} possibilities ({total / 1024.0:F1} KB read in {secs:F1} s)");
             };

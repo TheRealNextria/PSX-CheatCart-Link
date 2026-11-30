@@ -42,6 +42,7 @@ public sealed class MemorySearch
     public const int MergeGap = 64;
 
     private byte[]? _snapshot;          // after Begin: the whole RAM; null once there is a list
+    private bool _fresh;                // started without Begin: all addresses, no previous values
     private int[] _offsets = [];        // remaining offsets (sorted)
     private uint[] _values = [];        // their last value
     private List<uint>[]? _history;     // older values, oldest first
@@ -51,7 +52,16 @@ public sealed class MemorySearch
     public SearchSize Size { get; }
 
     /// <summary>Number of possibilities left.</summary>
-    public int Count => _snapshot is not null ? RamSize / (int)Size : _offsets.Length;
+    public int Count => _snapshot is not null || _fresh ? RamSize / (int)Size : _offsets.Length;
+
+    /// <summary>
+    /// A search without Begin, as X-Link allows: the first step must be Value or Range
+    /// (there are no previous values to compare with), and reads the whole RAM once.
+    /// </summary>
+    public static MemorySearch StartWithoutSnapshot(SearchSize size) => new(size) { _fresh = true };
+
+    /// <summary>True when only Value and Range can be used (no previous values yet).</summary>
+    public bool NeedsValue => _fresh;
 
     /// <summary>Number of compare steps done after Begin.</summary>
     public int Steps { get; private set; }
@@ -67,7 +77,7 @@ public sealed class MemorySearch
     public List<(int Offset, int Length)> ReadPlan()
     {
         var plan = new List<(int, int)>();
-        if (_snapshot is not null)
+        if (_snapshot is not null || _fresh)
         {
             plan.Add((0, RamSize));
             return plan;
@@ -108,11 +118,15 @@ public sealed class MemorySearch
             _ => false,
         };
 
-        if (_snapshot is { } snap)
+        if (_fresh && op is not (SearchOp.Value or SearchOp.Range))
+            throw new InvalidOperationException("Without Begin the first step must be Value or Ranged.");
+
+        if (_snapshot is not null || _fresh)
         {
+            var snap = _snapshot;
             for (int o = 0; o < RamSize; o += size)
             {
-                uint prev = Read(snap, o, size), now = ram.Read(o, size);
+                uint prev = snap is null ? 0 : Read(snap, o, size), now = ram.Read(o, size);
                 if (!Match(prev, now)) continue;
                 keepOffsets.Add(o);
                 keepValues.Add(now);
@@ -137,6 +151,7 @@ public sealed class MemorySearch
         }
 
         _snapshot = null;
+        _fresh = false;
         _offsets = keepOffsets.ToArray();
         _values = keepValues.ToArray();
         _history = _history is not null ? keepHistory.ToArray()
@@ -148,7 +163,7 @@ public sealed class MemorySearch
     /// <summary>The first <paramref name="max"/> possibilities.</summary>
     public IEnumerable<SearchHit> Hits(int max)
     {
-        if (_snapshot is not null) yield break;
+        if (_snapshot is not null || _fresh) yield break;
         for (int i = 0; i < _offsets.Length && i < max; i++)
             yield return new SearchHit(RamBase + (uint)_offsets[i], _values[i],
                 _history is not null ? _history[i] : []);
