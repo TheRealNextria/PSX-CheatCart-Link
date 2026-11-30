@@ -1,3 +1,9 @@
 # build output and logs
 lptusb.log
 *.o
+
+# .NET build output
+bin/
+obj/
+*.user
+.vs/

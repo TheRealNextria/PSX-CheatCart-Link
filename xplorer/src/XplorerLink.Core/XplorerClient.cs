@@ -1,0 +1,264 @@
+using System.Text;
+
+namespace XplorerLink;
+
+/// <summary>Cartridge information block at 1F023000h (80h bytes).</summary>
+public sealed record CartInfo(string Release, string Date, byte Type, byte Version, byte[] Raw)
+{
+    /// <summary>Version &gt; 2 needs the extra wait after each received byte.</summary>
+    public bool Newer => Version > 2;
+
+    public static CartInfo Parse(byte[] raw)
+    {
+        static string Str(byte[] b, int start, int max)
+        {
+            int end = start;
+            while (end < start + max && end < b.Length && b[end] != 0) end++;
+            return Encoding.ASCII.GetString(b, start, end - start).Trim();
+        }
+
+        var release = Str(raw, 0x00, 0x20);
+        var date = Str(raw, 0x20, 0x10);
+        return new CartInfo(release, date, raw[0x38], raw[0x39], raw);
+    }
+}
+
+public enum CartState
+{
+    Unknown,
+    Menu,
+    Game,
+}
+
+/// <summary>
+/// Xplorer / Xploder (FCD) commands, as X-Link 95 uses them.
+/// Commands are 16-bit IDs 57xxh followed by 32-bit arguments, all MSB first.
+/// See PROTOCOL.md ("Xplorer protocol") and psx-spx "Cheat Devices".
+/// </summary>
+public sealed class XplorerClient : IDisposable
+{
+    public const uint InfoAddress = 0x1F023000;
+    public const int InfoLength = 0x80;
+    public const uint RomAddress = 0x1F000000;
+    public const int RomLength = 0x80000;          // 512 KB, what X-Link's cheat download reads
+
+    private const ushort CmdGetByte = 0x5702;
+    private const ushort CmdGetMem = 0x5747;
+    private const ushort CmdFreeze = 0x574C;
+    private const ushort CmdUnfreeze = 0x5752;
+    private const ushort CmdTurboGetMem = 0x5754;
+    private const ushort CmdGetState = 0x5757;
+    private const ushort CmdBurn = 0x5755;
+
+    /// <summary>RAM buffer X-Link uses for 5755h (from X-Link's upload log).</summary>
+    public const uint BurnBuffer = 0x80080000;
+
+    private readonly LptUsbLink _link;
+    private bool _newer;
+
+    public CartInfo? Info { get; private set; }
+    public string PortName => _link.PortName;
+
+    private XplorerClient(LptUsbLink link) => _link = link;
+
+    /// <summary>Opens the adapter and reads the cartridge information.</summary>
+    public static XplorerClient Connect(string portName, CancellationToken ct = default)
+    {
+        var link = LptUsbLink.Open(portName);
+        var client = new XplorerClient(link);
+        try
+        {
+            client.Initialize(ct);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private void Initialize(CancellationToken ct)
+    {
+        // rest state as X-Link sets it: data 00h, SELECT IN low (control 08h)
+        _link.WriteRegister(0, 0x00);
+        _link.WriteRegister(2, 0x08);
+
+        // X-Link reads 1F00007Fh..1F00007Ch first; keeps the handshake in step
+        for (uint a = 0x1F00007F; a >= 0x1F00007C; a--)
+            GetByte(a, ct);
+
+        // version unknown yet: read the info block without the extra wait
+        _newer = false;
+        Info = CartInfo.Parse(GetMem(InfoAddress, InfoLength, null, ct));
+        _newer = Info.Newer;
+    }
+
+    private void Command(ushort id)
+    {
+        _link.Send((byte)(id >> 8));
+        _link.Send((byte)id);
+    }
+
+    private byte ReceiveByte(CancellationToken ct) => _link.Receive(1, _newer, ct)[0];
+
+    /// <summary>5702h: one byte from a 32-bit address.</summary>
+    public byte GetByte(uint address, CancellationToken ct = default)
+    {
+        Command(CmdGetByte);
+        _link.Send32(address);
+        return ReceiveByte(ct);
+    }
+
+    /// <summary>5757h: is the console in the Xplorer menu or in a game?</summary>
+    public CartState GetState(CancellationToken ct = default)
+    {
+        Command(CmdGetState);
+        return ReceiveByte(ct) switch
+        {
+            0x58 => CartState.Menu,   // 'X'
+            0x47 => CartState.Game,   // 'G'
+            _ => CartState.Unknown,
+        };
+    }
+
+    /// <summary>574Ch: stop the game (the handler stays active for more commands).</summary>
+    public void Freeze()
+    {
+        Command(CmdFreeze);
+        _link.Flush();
+    }
+
+    /// <summary>5752h: let the game continue.</summary>
+    public void Unfreeze()
+    {
+        Command(CmdUnfreeze);
+        _link.Flush();
+    }
+
+    /// <summary>5747h GetMem: normal read with checksum check.</summary>
+    public byte[] GetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+        Command(CmdGetMem);
+        _link.Send32(address);
+        _link.Send32((uint)length);
+
+        var data = new byte[length];
+        for (int pos = 0; pos < length;)
+        {
+            int n = Math.Min(LptUsbLink.MaxBlock, length - pos);
+            _link.Receive(n, _newer, ct).CopyTo(data, pos);
+            pos += n;
+            progress?.Report(pos);
+        }
+        ExchangeChecksum(Sum16(data), turbo: false, ct);
+        return data;
+    }
+
+    /// <summary>5754h TurboGetMem: the trainer's fast read (mainly in game).</summary>
+    public byte[] TurboGetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+        Command(CmdTurboGetMem);
+        _link.Send32(address);
+        _link.Send32((uint)length);
+
+        var data = new byte[length];
+        for (int pos = 0; pos < length;)
+        {
+            int n = Math.Min(LptUsbLink.MaxBlock, length - pos);
+            _link.TurboReceive(n, start: pos == 0, ct).CopyTo(data, pos);
+            pos += n;
+            progress?.Report(pos);
+        }
+        ExchangeChecksum(Sum16(data), turbo: true, ct);
+        return data;
+    }
+
+    // Tx(sum MSB) Rx, Tx(sum LSB) Rx, then 2 reply bytes: "OK", or "BG" (bad checksum).
+    // Turbo: data lines 01h during the exchange and 00h before the reply (as X-Link).
+    private void ExchangeChecksum(ushort sum, bool turbo, CancellationToken ct)
+    {
+        if (turbo) _link.WriteRegister(0, 0x01);
+        _link.Send((byte)(sum >> 8));
+        ReceiveByte(ct);
+        _link.Send((byte)sum);
+        ReceiveByte(ct);
+        if (turbo) _link.WriteRegister(0, 0x00);
+        var r1 = ReceiveByte(ct);
+        var r2 = ReceiveByte(ct);
+        if (r1 != 'O')
+            throw new XplorerException(
+                $"Checksum not accepted by the cartridge (reply '{(char)r1}{(char)r2}', sum {sum:X4}h).");
+    }
+
+    /// <summary>
+    /// 5755h MenuSetMemAndBurnFirm, exactly as X-Link uploads a cheat list: the whole 512 KB ROM image
+    /// goes to RAM at <see cref="BurnBuffer"/>, the cartridge checks the sum and only then burns its flash.
+    /// Only works in the Xplorer menu. Replies "OF" (flash okay), "CF" (checksum fail, nothing burned)
+    /// or "FF" (flash write fail).
+    /// </summary>
+    /// <param name="sending">progress of the transfer in bytes</param>
+    /// <param name="burning">called once all data is sent and the cartridge is burning (no cancel after this)</param>
+    /// <returns>
+    /// "OF", or "FF": with firmware 2.008 the flash was found exactly right after an "FF",
+    /// so the caller must read the ROM back and compare instead of trusting this reply.
+    /// </returns>
+    public string BurnRom(byte[] image, IProgress<int>? sending, Action? burning, CancellationToken ct)
+    {
+        if (image.Length != RomLength) throw new ArgumentException("The ROM image must be 512 KB.", nameof(image));
+        Command(CmdBurn);
+        _link.Send32(BurnBuffer);
+        _link.Send32((uint)image.Length);
+        const int chunk = 1024;
+        for (int pos = 0; pos < image.Length; pos += chunk)
+        {
+            ct.ThrowIfCancellationRequested();
+            _link.Send(image.AsSpan(pos, chunk));
+            _link.Flush();                     // blocks while the adapter is busy: real progress
+            sending?.Report(pos + chunk);
+        }
+
+        burning?.Invoke();
+        ushort sum = Sum16(image);
+        _link.Send((byte)(sum >> 8));
+        ReceiveByte(CancellationToken.None);
+        _link.Send((byte)sum);
+        ReceiveByte(CancellationToken.None);
+
+        // the reply comes after the burn (X-Link log: about 5 s)
+        int idle = _link.IdleTimeoutMs;
+        _link.IdleTimeoutMs = 120_000;
+        try
+        {
+            var r1 = ReceiveByte(CancellationToken.None);
+            var r2 = ReceiveByte(CancellationToken.None);
+            var reply = $"{(char)r1}{(char)r2}";
+            switch (reply)
+            {
+                case "OF":
+                case "FF":
+                    return reply;
+                case "CF":
+                    throw new XplorerException(
+                        $"The cartridge rejected the data (checksum fail, sum {sum:X4}h). Nothing was written to the flash.");
+                default:
+                    throw new XplorerException($"Unexpected reply '{reply}' ({r1:X2} {r2:X2}) after the burn.");
+            }
+        }
+        finally
+        {
+            _link.IdleTimeoutMs = idle;
+        }
+    }
+
+    public static ushort Sum16(ReadOnlySpan<byte> data)
+    {
+        uint s = 0;
+        foreach (var b in data) s += b;
+        return (ushort)s;
+    }
+
+    public void Dispose() => _link.Dispose();
+}
