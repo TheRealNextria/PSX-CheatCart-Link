@@ -38,7 +38,7 @@ internal sealed class MainForm : Form
     };
 
     // search operation
-    private readonly FireButton _beginButton = new() { Text = "Begin", Enabled = false };
+    private readonly FireButton _beginButton = new() { Text = "Begin" };
     private readonly TextBox _possibilities = new()
     {
         ReadOnly = true, Width = 90, BackColor = Theme.Field, ForeColor = Theme.Accent,
@@ -46,12 +46,12 @@ internal sealed class MainForm : Form
     };
     private readonly FireButton[] _searchButtons =
     [
-        new() { Text = "Greater", Enabled = false, Width = 90 },
-        new() { Text = "Less", Enabled = false, Width = 90 },
-        new() { Text = "Equal", Enabled = false, Width = 90 },
-        new() { Text = "Different", Enabled = false, Width = 90 },
-        new() { Text = "Value", Enabled = false, Width = 90 },
-        new() { Text = "Ranged", Enabled = false, Width = 90 },
+        new() { Text = "Greater", Width = 90 },
+        new() { Text = "Less", Width = 90 },
+        new() { Text = "Equal", Width = 90 },
+        new() { Text = "Different", Width = 90 },
+        new() { Text = "Value", Width = 90 },
+        new() { Text = "Ranged", Width = 90 },
     ];
 
     // control
@@ -72,6 +72,11 @@ internal sealed class MainForm : Form
     private MemoryForm? _memForm;
     private bool _busy;
     private bool _settingPause;
+    private readonly ComboBox _sizeBox = Combo(80);
+    private readonly ContextMenuStrip _listMenu = new();
+    private MemorySearch? _search;
+    private string? _lastGame;
+    private bool _beginExplained;
 
     public event Action? BusyChanged;
 
@@ -129,6 +134,8 @@ internal sealed class MainForm : Form
         var search = new FireGroup { Title = "Search Operation" };
         search.SetBounds(18, 384, 624, 100);
         AddTo(search, _beginButton, 14, 26);
+        AddTo(search, Lbl("Size"), 140, 31);
+        AddTo(search, _sizeBox, 176, 28);
         AddTo(search, Lbl("Possibilities"), 418, 31);
         AddTo(search, _possibilities, 512, 28);
         for (int i = 0; i < _searchButtons.Length; i++)
@@ -157,8 +164,7 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(_header);
 
-        foreach (var b in new Control[] { _trainerButton, _prefsButton, _beginButton, _grabButton }
-                     .Concat(_searchButtons))
+        foreach (var b in new Control[] { _trainerButton, _prefsButton, _grabButton })
             _tips.SetToolTip(b, Later);
         _tips.SetToolTip(_downloadButton, "Download the cheat list from the Xplorer (read only). Save it as an X-Link cheat file or as a ROM backup.");
         _tips.SetToolTip(_editCheatsButton, "View and edit the cheat list (kept on this PC, also works offline)");
@@ -189,6 +195,39 @@ internal sealed class MainForm : Form
         _uploadButton.Click += async (_, _) => await UploadCheatsAsync();
         _tips.SetToolTip(_uploadButton, "Write the cheat list from Edit Cheats to the cartridge (PS1 in the Xplorer menu). A ROM backup is made first.");
         _cancelButton.Click += (_, _) => _cts?.Cancel();
+
+        // trainer search
+        _sizeBox.Items.AddRange(["8 bit", "16 bit", "32 bit"]);
+        _sizeBox.SelectedIndex = 1;
+        _tips.SetToolTip(_sizeBox, "Size of the value you look for (most games: 8 or 16 bit)");
+        _tips.SetToolTip(_beginButton, "Start a new search: read all 2 MB of PS1 RAM (in a game)");
+        var tipsFor = new[]
+        {
+            "Keep the addresses whose value went up since the last step",
+            "Keep the addresses whose value went down since the last step",
+            "Keep the addresses whose value did not change",
+            "Keep the addresses whose value changed",
+            "Keep the addresses that now have a value you enter",
+            "Keep the addresses whose value is now within a range you enter",
+        };
+        var ops = new[] { SearchOp.Greater, SearchOp.Less, SearchOp.Equal, SearchOp.Different, SearchOp.Value, SearchOp.Range };
+        for (int i = 0; i < _searchButtons.Length; i++)
+        {
+            var op = ops[i];
+            _tips.SetToolTip(_searchButtons[i], tipsFor[i]);
+            _searchButtons[i].Click += async (_, _) => await SearchStepAsync(op);
+        }
+        _beginButton.Click += async (_, _) => await BeginSearchAsync();
+        _sizeBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (_search is not null && (int)_search.Size != SelectedSize switch { SearchSize.Byte => 1, SearchSize.Word => 2, _ => 4 })
+                SetStatus("The size applies to the next Begin.");
+        };
+        _listMenu.Items.Add("Add to Cheats...", null, (_, _) => AddSelectedToCheats());
+        _listMenu.Items.Add("Copy Code", null, (_, _) => CopySelectedCode());
+        _list.ContextMenuStrip = _listMenu;
+        _list.DoubleClick += (_, _) => AddSelectedToCheats();
+        _tips.SetToolTip(_list, "Double-click an address to add it to the cheat list");
 
         FillPorts();
         UpdateUi();
@@ -247,6 +286,10 @@ internal sealed class MainForm : Form
         foreach (var b in new Control[] { _infoButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
             b.Enabled = !_busy && connected;
         _memButton.Enabled = true;               // the window itself also works offline
+        _beginButton.Enabled = !_busy && connected;
+        _sizeBox.Enabled = !_busy;
+        foreach (var b in _searchButtons)
+            b.Enabled = !_busy && connected && _search is { Count: > 0 };
         _cancelButton.Enabled = _busy;
         UseWaitCursor = _busy;
         BusyChanged?.Invoke();
@@ -514,6 +557,173 @@ internal sealed class MainForm : Form
                 }
             };
         }, XplorerClient.RomLength);
+    }
+
+    // ------------------------------------------------------------ trainer search
+
+    private const int MaxListed = 500;
+
+    private SearchSize SelectedSize => _sizeBox.SelectedIndex switch
+    {
+        0 => SearchSize.Byte,
+        2 => SearchSize.Dword,
+        _ => SearchSize.Word,
+    };
+
+    private async Task BeginSearchAsync()
+    {
+        var nl = Environment.NewLine;
+        if (_search is not null && MessageBox.Show(this, "Start a new search? The current possibilities are lost.", "Begin",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            return;
+        if (!_beginExplained)
+        {
+            if (MessageBox.Show(this,
+                    $"Begin reads all 2 MB of PS1 RAM. The cartridge is slow at this (about 3.5 KB/s), " +
+                    $"so it takes about 10 minutes. The next step reads it once more; after that only the " +
+                    $"addresses that are left are read, which takes seconds.{nl}{nl}" +
+                    $"The game must be running (not the Xplorer menu).",
+                    "Begin", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                return;
+            _beginExplained = true;
+        }
+
+        var size = SelectedSize;
+        await RunAsync("Begin: reading 2 MB of RAM", (c, p, ct) =>
+        {
+            RequireGame(c, ct);
+            var sw = Stopwatch.StartNew();
+            var ram = c.TurboGetMem(MemorySearch.RamBase, MemorySearch.RamSize, p, ct);
+            var secs = sw.Elapsed.TotalSeconds;
+            return () =>
+            {
+                _search = MemorySearch.Begin(size, ram);
+                ShowResults();
+                SetStatus($"Search started ({(int)size * 8} bit) in {secs:F0} s. Change the value in the game, then pick Greater, Less, ...");
+            };
+        }, MemorySearch.RamSize);
+    }
+
+    private async Task SearchStepAsync(SearchOp op)
+    {
+        if (_search is not { } search) return;
+        uint a = 0, b = 0;
+        if (op is SearchOp.Value or SearchOp.Range)
+        {
+            using var dlg = new ValueDialog(op == SearchOp.Range, search.Size);
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            (a, b) = (dlg.A, dlg.B);
+        }
+
+        var plan = search.ReadPlan();
+        int total = plan.Sum(r => r.Length);
+        await RunAsync($"{op}: reading {total / 1024.0:F1} KB in {plan.Count} parts", (c, p, ct) =>
+        {
+            RequireGame(c, ct);
+            var sw = Stopwatch.StartNew();
+            var ram = new SparseRam();
+            int done = 0;
+            foreach (var (offset, length) in plan)
+            {
+                int before = done;
+                var part = c.TurboGetMem(MemorySearch.RamBase + (uint)offset, length,
+                    new Progress<int>(n => p.Report(before + n)), ct);
+                ram.Add(offset, part);
+                done += length;
+            }
+            int was = search.Count;
+            search.Apply(op, ram, a, b);
+            var secs = sw.Elapsed.TotalSeconds;
+            return () =>
+            {
+                ShowResults();
+                SetStatus($"{op}: {was:N0} -> {search.Count:N0} possibilities ({total / 1024.0:F1} KB read in {secs:F1} s)");
+            };
+        }, Math.Max(1, total));
+    }
+
+    private static void RequireGame(XplorerClient c, CancellationToken ct)
+    {
+        if (c.GetState(ct) != CartState.Game)
+            throw new XplorerException("The PS1 is not in a game. Start the game first (the search reads the game's RAM).");
+    }
+
+    private void ShowResults()
+    {
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        if (_search is { } s)
+        {
+            _possibilities.Text = s.Count.ToString("N0");
+            if (s.Steps == 0)
+            {
+                _list.Items.Add(new ListViewItem(["", "", "Search started: change the value in the game, then compare."]));
+            }
+            else if (s.Count == 0)
+            {
+                _list.Items.Add(new ListViewItem(["", "", "Nothing left. Press Begin to start again."]));
+            }
+            else if (s.Count > MaxListed)
+            {
+                _list.Items.Add(new ListViewItem(["", "", $"{s.Count:N0} possibilities: compare again to get below {MaxListed}."]));
+            }
+            else
+            {
+                int digits = (int)s.Size * 2;
+                string Fmt(uint v) => $"{v.ToString("X" + digits)} ({v})";
+                foreach (var hit in s.Hits(MaxListed))
+                {
+                    _list.Items.Add(new ListViewItem([
+                        $"{hit.Address:X8}", Fmt(hit.Value),
+                        string.Join("  ", hit.History.Reverse().Take(8).Select(Fmt)),
+                    ]) { Tag = hit });
+                }
+            }
+        }
+        else
+        {
+            _possibilities.Text = "";
+        }
+        _list.EndUpdate();
+        UpdateUi();
+    }
+
+    private SearchHit? SelectedHit => _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as SearchHit? : null;
+
+    private void CopySelectedCode()
+    {
+        if (SelectedHit is not { } hit || _search is null) return;
+        Clipboard.SetText(string.Join(Environment.NewLine, MemorySearch.CodesFor(hit.Address, hit.Value, _search.Size)));
+        SetStatus("Code copied to the clipboard");
+    }
+
+    private void AddSelectedToCheats()
+    {
+        if (SelectedHit is not { } hit || _search is null) return;
+        var games = CheatStore.List?.Games.Select(g => g.Name) ?? [];
+        using var dlg = new AddCheatDialog(hit.Address, hit.Value, _search.Size, games, _lastGame);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        if (CheatStore.List is null) CheatStore.SetOpened(new CheatList());
+        var list = CheatStore.List!;
+        var game = list.Games.FirstOrDefault(g => string.Equals(g.Name, dlg.GameName, StringComparison.OrdinalIgnoreCase));
+        if (game is null)
+        {
+            game = new CheatGame(dlg.GameName);
+            int at = list.Games.FindIndex(g => string.Compare(g.Name, game.Name, StringComparison.OrdinalIgnoreCase) > 0);
+            list.Games.Insert(at < 0 ? list.Games.Count : at, game);
+        }
+        if (game.Cheats.Count >= CheatList.MaxItems)
+        {
+            MessageBox.Show(this, $"\"{game.Name}\" already has {CheatList.MaxItems} cheats.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var cheat = new Cheat(dlg.CheatName);
+        cheat.Codes.AddRange(dlg.Codes);
+        game.Cheats.Add(cheat);
+        _lastGame = game.Name;
+        CheatStore.SetOpened(list);   // refreshes an open editor; marks the list as edited
+        SetStatus($"Added \"{cheat.Name}\" to {game.Name}. Use Upload Cheats to put it on the cartridge.");
     }
 
     private CheatForm? _cheatForm;

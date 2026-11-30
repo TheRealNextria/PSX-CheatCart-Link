@@ -33,8 +33,70 @@ internal static class Theme
         return p;
     }
 
+    // rendered backgrounds per window size: drawing a bitmap is fast and gives the exact same
+    // pixels for the window and for the corners of the controls on it
+    private static readonly List<(Size Size, Bitmap Image)> BackCache = [];
+
     /// <summary>Background: black gradient, green glow, faint diagonal stripes.</summary>
     public static void PaintBackground(Graphics g, Rectangle r)
+    {
+        if (r.Width <= 0 || r.Height <= 0) return;
+        var hit = BackCache.FindIndex(x => x.Size == r.Size);
+        Bitmap bmp;
+        if (hit >= 0)
+        {
+            bmp = BackCache[hit].Image;
+        }
+        else
+        {
+            bmp = new Bitmap(r.Width, r.Height);
+            using (var bg = Graphics.FromImage(bmp))
+                RenderBackground(bg, new Rectangle(Point.Empty, r.Size));
+            BackCache.Add((r.Size, bmp));
+            if (BackCache.Count > 8)
+            {
+                BackCache[0].Image.Dispose();
+                BackCache.RemoveAt(0);
+            }
+        }
+        var mode = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.DrawImage(bmp, r.X, r.Y, r.Width, r.Height);
+        g.InterpolationMode = mode;
+    }
+
+    /// <summary>
+    /// Paints what lies behind <paramref name="c"/> (window background and the group frames it sits in),
+    /// in <paramref name="c"/>'s own coordinates. Used instead of WinForms transparency, which can leave
+    /// old pixels in the corners of the rounded controls.
+    /// </summary>
+    public static void PaintBehind(Control c, Graphics g)
+    {
+        var form = c.FindForm();
+        if (form is null || !c.IsHandleCreated)
+        {
+            g.Clear(Back1);
+            return;
+        }
+        var state = g.Save();
+        var at = form.PointToClient(c.PointToScreen(Point.Empty));
+        g.TranslateTransform(-at.X, -at.Y);
+        PaintBackground(g, form.ClientRectangle);
+        var groups = new List<FireGroup>();
+        for (var p = c.Parent; p is not null && p != form; p = p.Parent)
+            if (p is FireGroup fg) groups.Insert(0, fg);
+        foreach (var fg in groups)
+        {
+            var o = form.PointToClient(fg.PointToScreen(Point.Empty));
+            var s = g.Save();
+            g.TranslateTransform(o.X, o.Y);
+            fg.PaintFrame(g);
+            g.Restore(s);
+        }
+        g.Restore(state);
+    }
+
+    private static void RenderBackground(Graphics g, Rectangle r)
     {
         using (var lg = new LinearGradientBrush(r, Back1, Back2, LinearGradientMode.Vertical))
             g.FillRectangle(lg, r);
@@ -195,11 +257,40 @@ internal sealed class FireButton : Button
     protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; base.OnEnabledChanged(e); }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+        base.OnEnabledChanged(e);
+        SyncHover();
+    }
+
+    // a dialog opened by the click swallows MouseLeave: check where the mouse really is
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        SyncHover();
+    }
+
+    private bool MouseIsOver =>
+        IsHandleCreated && Visible && ClientRectangle.Contains(PointToClient(MousePosition));
+
+    private void SyncHover()
+    {
+        _hover = Enabled && MouseIsOver;
+        _down = false;
+        Invalidate();
+    }
+
+    // ButtonBase sets ControlStyles.Opaque, so WinForms never paints its background:
+    // without this the rounded corners keep old pixels.
+    protected override void OnPaintBackground(PaintEventArgs e) => Theme.PaintBehind(this, e.Graphics);
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        Theme.PaintBehind(this, g);
+        bool _hover = this._hover && MouseIsOver;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(1, 1, Width - 3, Height - 3);
         using var path = Theme.Rounded(r, 5);
@@ -251,9 +342,14 @@ internal sealed class FireGroup : Panel
         BackColor = Color.Transparent;
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaintBackground(PaintEventArgs e) => Theme.PaintBehind(this, e.Graphics);
+
+    protected override void OnPaint(PaintEventArgs e) => PaintFrame(e.Graphics);
+
+    /// <summary>The frame, fill and title (also drawn behind the controls in the group).</summary>
+    public void PaintFrame(Graphics g)
     {
-        var g = e.Graphics;
+        var smoothing = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(1, 8, Width - 3, Height - 10);
         using var path = Theme.Rounded(r, 8);
@@ -265,6 +361,7 @@ internal sealed class FireGroup : Panel
         var tr = new Rectangle(12, 0, size.Width + 6, size.Height);
         using (var tb = new SolidBrush(Theme.Back1)) g.FillRectangle(tb, tr);
         TextRenderer.DrawText(g, Title, font, tr, Theme.Accent, TextFormatFlags.HorizontalCenter);
+        g.SmoothingMode = smoothing;
     }
 }
 
