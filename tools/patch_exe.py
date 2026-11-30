@@ -1,19 +1,23 @@
 """
-patch_exe.py - makes an old Win9x exe use LPTUSB.dll instead of MSVCRT.dll.
+patch_exe.py - makes an old Win9x exe load the LPTUSB adapter DLL.
 
 Usage:
     python patch_exe.py "GSPro Modded.exe" "GSPro USB.exe"
+    python patch_exe.py "Xlink95.exe" "Xlink95 USB.exe"
 
 The original is left unchanged; a new exe is created.
-Only the name of the import DLL is changed ("MSVCRT.dll" -> "LPTUSB.dll",
-exactly the same length). LPTUSB.dll forwards all functions to the real
-msvcrt, except _inp/_outp, which go to the USB adapter.
+Only the name of one import DLL is changed (always the same length):
+
+  GSPro:      "MSVCRT.dll" -> "LPTUSB.dll". LPTUSB.dll forwards all functions
+              to the real msvcrt, except _inp/_outp, which go to the adapter.
+  X-Link 95:  "WINMM.dll"  -> "XLUSB.dll". XLUSB.dll forwards PlaySoundA to
+              winmm and patches the exe's built-in _inp/_outp.
 """
 import struct
 import sys
 
-OLD = "MSVCRT.DLL"
-NEW = b"LPTUSB.dll"
+# import to rename -> new name (same length); the first one found is used
+RENAMES = [("MSVCRT.DLL", b"LPTUSB.dll"), ("WINMM.DLL", b"XLUSB.dll")]
 
 
 def main():
@@ -49,6 +53,21 @@ def main():
     imp_dir = opt + 96 + 1 * 8          # data directory 1 = import table
     bound_dir = opt + 96 + 11 * 8       # data directory 11 = bound imports
     imp_rva = struct.unpack_from("<I", d, imp_dir)[0]
+    names = []
+    o = rva2off(imp_rva)
+    while True:
+        name_rva = struct.unpack_from("<I", d, o + 12)[0]
+        if name_rva == 0:
+            break
+        no = rva2off(name_rva)
+        names.append(d[no:d.index(b"\0", no)].decode("ascii", "replace").upper())
+        o += 20
+    for OLD, NEW in RENAMES:
+        if OLD in names:
+            break
+    else:
+        print("No import of MSVCRT.dll or WINMM.dll found. Is it already patched?")
+        return 1
     o = rva2off(imp_rva)
     found = False
     while True:
@@ -75,12 +94,12 @@ def main():
         o += 20
 
     if not found:
-        print("No import of MSVCRT.dll found. Is it already patched?")
+        print("Import not found.")
         return 1
 
     open(dst, "wb").write(d)
     print("Written:", dst)
-    print("Put LPTUSB.dll and LPTUSB.ini in the same folder as this exe.")
+    print("Put %s and LPTUSB.ini in the same folder as this exe." % NEW.decode())
     return 0
 
 

@@ -1,0 +1,5 @@
+LIBRARY XLUSB.dll
+EXPORTS
+    PlaySoundA = winmm.PlaySoundA
+    _inp = lpt_inp
+    _outp = lpt_outp

@@ -14,15 +14,19 @@ GSPro USB.exe ──_inp/_outp──> LPTUSB.dll ──USB──> Pro Micro ─�
 
 Tested with a **PS1 GameShark Pro V3.2** on Windows 11.
 
+The same adapter and firmware also run **X-Link 95** (FCD) for the
+**Xplorer / Xploder** cartridge; see [X-Link 95](#x-link-95-xplorer--xploder).
+
 ## Contents
 
 | Folder / file | What |
 |---|---|
 | `gspro/` | GSPro, ready to use: `GSPro USB.exe`, `LPTUSB.dll`, `LPTUSB.ini` |
+| `xlink95/` | X-Link 95: `XLUSB.dll`, `LPTUSB.ini` (patch your own `Xlink95.exe`) |
 | `firmware/LPTUSB.hex` | Compiled firmware for the Pro Micro |
 | `firmware/LPTUSB/LPTUSB.ino` | Firmware source (pin table at the top) |
 | `shim/` | Source of `LPTUSB.dll` |
-| `tools/patch_exe.py` | Turns `GSPro Modded.exe` into `GSPro USB.exe` |
+| `tools/patch_exe.py` | Turns `GSPro Modded.exe` into `GSPro USB.exe`, or `Xlink95.exe` into `Xlink95 USB.exe` |
 | `tools/lpttest.ps1` | Test program for the wiring |
 | `tools/analyse/` | Scripts that extract the addresses in `shim/gs_sites.h` from the exe |
 | `tests/sim_firmware.cpp` | Simulation test of the firmware with an emulated cartridge |
@@ -47,14 +51,19 @@ Every signal line goes through a **330 Ω resistor**. GND is connected directly.
 | 4 | D2 | PC → cartridge | 4 |
 | 5 | D3 | PC → cartridge | 5 |
 | 6 | D4 (flag) | PC → cartridge | 6 |
+| 7 | D5 | PC → cartridge | 7 (X-Link only) |
+| 8 | D6 | PC → cartridge | 8 (X-Link only) |
+| 9 | D7 | PC → cartridge | 9 (X-Link only) |
 | 10 | ACK | cartridge → PC | 10 |
 | 11 | BUSY | cartridge → PC | 16 |
 | 12 | PE | cartridge → PC | 14 |
 | 13 | SLCT | cartridge → PC | 15 |
 | 15 | ERROR (flag) | cartridge → PC | A0 |
+| 17 | SELECT IN | PC → cartridge | A1 (X-Link only) |
 | 18–25 | GND | | GND (no resistor) |
 
-Pins 1, 7, 8, 9, 14, 16 and 17 are not needed.
+For GSPro only, pins 7, 8, 9 and 17 can be left out. Pins 1, 14 and 16 are
+never needed.
 
 On the Pro Micro, pins 2–6 are next to each other on one side, and 10, 16, 14,
 15 and A0 are next to each other on the other side. Used different pins? Then
@@ -136,13 +145,53 @@ Measured with a GameShark Pro V3.2:
   lets the Pro Micro perform the whole handshake (or a whole block) itself
   instead of sending every port access over USB separately. See `PROTOCOL.md`.
 
+## X-Link 95 (Xplorer / Xploder)
+
+X-Link 95 is FCD's freeware PC suite for the Xplorer cheat cartridge. It needs
+the full wiring above (D0–D7 and pin 17).
+
+1. Flash the firmware (the same `LPTUSB.hex` as for GSPro).
+2. Patch the exe:
+   `python tools/patch_exe.py Xlink95.exe "Xlink95 USB.exe"`
+3. Put `xlink95/XLUSB.dll` and `xlink95/LPTUSB.ini` next to it.
+4. Switch on the PlayStation and the Xplorer, start `Xlink95 USB.exe` and
+   leave the port at **378**.
+
+Tested with an Xplorer (firmware release 2.008) on Windows 11:
+
+| Action | Speed |
+|---|---|
+| Download cheat list | about 6.7 KB/s (over the registers: about 0.2 KB/s) |
+| Trainer "Begin" (reads ~2 MB of PlayStation RAM, game running) | about 3.3–3.6 KB/s, limited by the cartridge |
+
+**Grab BMP** does not work with firmware 2.008: X-Link sends Freeze (`574Ch`)
+and then `5714h`, which the cartridge never answers (also not over the
+registers). According to psx-spx `5713h`/`5714h` are commands of newer
+firmware, and `5714h` is a dummy in the Xplorer menu. The old manual's PCX
+grab via the Xplorer image viewer belongs to an older X-Link.
+
+How it works:
+
+- X-Link has the C runtime linked in statically, so there is no MSVCRT
+  import. `patch_exe.py` renames its only `WINMM.dll` import (`PlaySoundA`) to
+  `XLUSB.dll` (same length); `XLUSB.dll` forwards `PlaySoundA` to winmm.
+- `XLUSB.dll` (built from the same `shim/lptusb.c`) patches X-Link's own
+  `_outp`/`_inp` (`0x4296c0`/`0x4296f0`) with a jump to the USB versions.
+- X-Link stores its port under `HKEY_USERS\FCD\X-Link95`. Windows NT does not
+  allow that, so X-Link would lose the port after connecting (port 0, "comms
+  error" on every command). The DLL redirects it to `HKEY_CURRENT_USER\FCD\X-Link95`
+  and creates `Comport=378` if it is missing.
+- With `Fast=1` X-Link's byte functions go to the firmware commands `x`
+  (send), `y` (receive a block) and `t` (the trainer's "turbo" memory read).
+  See `PROTOCOL.md`.
+
 ## Building it yourself
 
 On Linux or WSL:
 
 ```
 sh firmware/build.sh      # arduino-cli with core arduino:avr
-sh shim/build.sh          # gcc-mingw-w64-i686, writes gspro/LPTUSB.dll
+sh shim/build.sh          # gcc-mingw-w64-i686, writes gspro/LPTUSB.dll and xlink95/XLUSB.dll
 g++ -std=c++17 -o /tmp/lptsim tests/sim_firmware.cpp && /tmp/lptsim
 ```
 

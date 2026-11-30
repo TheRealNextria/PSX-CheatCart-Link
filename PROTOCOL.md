@@ -143,3 +143,94 @@ and aborting:
 ```
 g++ -std=c++17 -o /tmp/lptsim tests/sim_firmware.cpp && /tmp/lptsim
 ```
+
+# Xplorer protocol (extracted from X-Link 95)
+
+Found by disassembling `Xlink95.exe` (FCD X-Link for Windows, 1999).
+Addresses refer to that exe.
+
+## Port
+
+Base from the registry value `Comport` (`378` or `3BC`). Data = base,
+status = base + 1, control = base + 2. Control is only ever written as `0x00`
+or `0x08`, i.e. only **SELECT IN** (pin 17, inverted by the PC hardware) is
+used.
+
+## Status decoding (table at `0x4a2044`, built at `0x412d40`)
+
+| Bit | Line | DB25 |
+|---|---|---|
+| 0 | SLCT | 13 |
+| 1 | PE | 12 |
+| 2 | BUSY (pin level) | 11 |
+| 3 | ACK = strobe from the cartridge | 10 |
+
+ERROR (pin 15) is not used. In rest the cartridge shows value 4.
+
+## Sending a byte (`0x4130b0`)
+
+```
+out(data, byte)            ; all 8 bits
+out(control, 0x00)         ; SELECT IN high
+wait until ACK = 1
+out(control, 0x08)         ; SELECT IN low
+wait while status == 8
+```
+
+## Receiving a byte (`0x4157e0`, block version `0x415240`)
+
+Three steps of 3 bits, ACK as strobe, SELECT IN as the PC's acknowledge:
+
+```
+wait ACK = 1; s1 = bits; out(control, 0x00); if !(s1 & 4) fail (start marker)
+wait ACK = 0; s2 = bits; out(control, 0x08)
+wait ACK = 1; s3 = bits; out(control, 0x00)
+wait ACK = 0;            out(control, 0x08)
+if cartridge version > 2: wait while status == 1
+byte = (s1 & 3) << 6 | s2 << 3 | s3
+```
+
+`0x415240` receives n bytes into a buffer and returns a 16-bit sum.
+Commands are 16-bit IDs `57xxh` sent MSB first with `0x4130b0` (X-Link's
+`0x412de0` sends the `57h`), followed by 32-bit arguments MSB first. The
+psx-spx "Cheat Devices" page lists them, for example `5747h` GetMem,
+`574Ch` Freeze, `5752h` Unfreeze, `5754h` TurboGetMem, `5713h` GetVram.
+
+## Turbo read (`0x413740`, command `5754h`)
+
+Used by the trainer. After `57h 54h addr32 len32`:
+
+```
+out(data, 00h); wait until status == 4
+out(data, ECh); wait until status != 4
+ack = 0
+per byte:
+  out(data, 01h); ack ^= 1; wait until ACK == ack; b  = (bits & 3) << 6
+  out(data, 02h); ack ^= 1; wait until ACK == ack; b |= (bits & 7) << 3
+  out(data, 04h); ack ^= 1; wait until ACK == ack; b |= bits & 7
+out(data, 01h); exchange sum (2 x send byte + receive byte); out(data, 00h)
+receive 'O', 'K'
+```
+
+The ACK phase continues from byte to byte. The cartridge answers each step
+after about 100 µs (in game), so this runs at about 3.5 KB/s.
+
+## Timing
+
+X-Link's own delay function (`0x401bf0`) is an empty `ret`, and timeouts are
+checked against the clock only every 10000 polls, so a slow link causes no
+false timeouts.
+
+## Fast mode (firmware LPTUSB7)
+
+| X-Link function | Redirected to |
+|---|---|
+| `0x4130b0` send byte | `'x' byte tmo`, no reply (pipelined) |
+| `0x4157e0` receive byte | `'y' 1 0 flags 0` |
+| `0x415240` receive n bytes | `'y' lo hi flags 0`, up to 4096 per command |
+| `0x4156c0` VRAM tile (32 x 32 pixels, 800h bytes) | `'x'` × 10 + `'y'` 800h |
+| `0x413740` turbo read (trainer) | `'t' lo hi start 0`, up to 4096 per command |
+
+A send timeout is remembered by the firmware and reported by the next `'y'`.
+On a timeout the DLL calls X-Link's own comms-error routine (`0x410870`). The
+DLL checks the first 8 bytes of each function before patching it.

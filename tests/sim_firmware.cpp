@@ -6,6 +6,7 @@
 //      ((s & 0xF0) ^ 0x80) >> 4 yields the same nibble
 //   3. block receive ('B') and block send ('S')
 //   4. timeout behaviour when the cartridge does not respond, and aborting
+//   5. Xplorer (X-Link 95) send ('x') and receive ('y') with a fake Xplorer
 //
 // Build and run (Linux/WSL):  g++ -std=c++17 -O1 -o sim sim_firmware.cpp && ./sim
 #include <cstdint>
@@ -28,7 +29,7 @@ static int pinOut[32];          // what the Pro Micro drives
 static uint32_t simMillis;
 static void cartTick();          // cartridge reacts to the pins
 
-void pinMode(int p, int m) { pinModeTab[p] = m; }
+void pinMode(int p, int m) { pinModeTab[p] = m; cartTick(); }
 void digitalWrite(int p, int v) { pinOut[p] = v ? 1 : 0; cartTick(); }
 int digitalRead(int p);
 uint32_t millis() { return simMillis; }
@@ -57,7 +58,70 @@ static int  cartErr = 0, cartNib = 0, cartLastFlag = 0;
 static std::vector<uint8_t> cartRx;     // received nibbles
 static uint8_t replyFor(uint8_t n) { return (uint8_t)((n * 7 + 3) & 0x0F); }
 
+// ---------------- fake Xplorer ----------------
+// Mode 1 = PC sends: on SELIN high (ctrl 0) latch D0..D7 and raise ACK;
+//          on SELIN low drop ACK (tbl 4 = idle).
+// Mode 2 = PC receives xpBytes: 3 bits per step, ACK as strobe, SELIN as PC ack.
+static int xpMode = 0, xpAck = 0, xpBits = 4, xpLastSel = 0, xpStep = 0;
+static bool xpNewer = false;
+static size_t xpPos = 0;
+static std::vector<uint8_t> xpRx, xpBytes;
+
+static int selinHigh() { return pinModeTab[PIN_SELIN] != OUTPUT || pinOut[PIN_SELIN]; }
+
+static void xpPresent() {   // put step xpStep of byte xpPos on the lines
+  uint8_t v = xpPos < xpBytes.size() ? xpBytes[xpPos] : 0;
+  switch (xpStep) {
+    case 0: xpBits = 4 | (v >> 6); xpAck = 1; break;
+    case 1: xpBits = (v >> 3) & 7; xpAck = 0; break;
+    case 2: xpBits = v & 7;        xpAck = 1; break;
+    case 3: xpBits = xpNewer ? 1 : 0; xpAck = 0; break;  // tbl 1: PC must wait
+  }
+}
+
+// Mode 4 = turbo read: data 00h -> status 4, ECh -> status 0, then each new
+// data value 01h/02h/04h toggles ACK and shows the next 3 bits of xpBytes.
+static int xpLastData = -1;
+
+static void xpTurboTick() {
+  int d = 0;
+  for (int i = 0; i < 8; i++) if (pinOut[PIN_DATA[i]]) d |= 1 << i;
+  // like the cartridge, only react to the value expected next (the pins
+  // are set one by one, so intermediate values appear)
+  int want = xpLastData == -1 ? 0x00 : xpLastData == 0x00 ? 0xEC :
+             xpLastData == 0xEC || xpLastData == 0x04 ? 0x01 :
+             xpLastData == 0x01 ? 0x02 : 0x04;
+  if (d != want) return;
+  xpLastData = d;
+  if (d == 0x00) { xpAck = 0; xpBits = 4; return; }
+  if (d == 0xEC) { xpAck = 0; xpBits = 0; xpPos = 0; return; }
+  uint8_t v = xpPos < xpBytes.size() ? xpBytes[xpPos] : 0;
+  xpAck ^= 1;
+  if (d == 0x01) xpBits = v >> 6;
+  if (d == 0x02) xpBits = (v >> 3) & 7;
+  if (d == 0x04) { xpBits = v & 7; xpPos++; }
+}
+
+static void xpTick() {
+  if (xpMode == 4) { xpTurboTick(); return; }
+  int sel = selinHigh();
+  if (sel == xpLastSel) return;
+  xpLastSel = sel;
+  if (xpMode == 1) {
+    if (sel) {
+      int d = 0;
+      for (int i = 0; i < 8; i++) if (pinOut[PIN_DATA[i]]) d |= 1 << i;
+      xpRx.push_back((uint8_t)d); xpAck = 1; xpBits = 0;
+    } else { xpAck = 0; xpBits = 4; }
+  } else if (xpMode == 2) {
+    // PC: high after step 0, low after 1, high after 2, low after 3
+    if (xpStep == 3) { xpPos++; xpStep = 0; } else xpStep++;
+    xpPresent();
+  }
+}
+
 static void cartTick() {
+  if (xpMode) { xpTick(); return; }
   int d = 0;
   for (int i = 0; i < 5; i++) if (PIN_DATA[i] != NC && pinOut[PIN_DATA[i]]) d |= 1 << i;
   int flag = (d >> 4) & 1;
@@ -70,6 +134,13 @@ static void cartTick() {
 int digitalRead(int p) {
   simMillis++;                          // every read advances the time
   if (pinModeTab[p] == OUTPUT) return pinOut[p];
+  if (xpMode) {
+    if (p == PIN_SLCT) return (xpBits >> 0) & 1;
+    if (p == PIN_PE)   return (xpBits >> 1) & 1;
+    if (p == PIN_BUSY) return (xpBits >> 2) & 1;
+    if (p == PIN_ACK)  return xpAck;
+    return 1;
+  }
   if (p == PIN_ERROR) return cartAlive ? cartErr : 0;
   if (p == PIN_SLCT)  return (cartNib >> 0) & 1;
   if (p == PIN_PE)    return (cartNib >> 1) & 1;
@@ -104,7 +175,7 @@ int main() {
 
   send({'?'});
   std::string id; for (int c; (c = get()) >= 0;) id += (char)c;
-  CHECK(id == "LPTUSB4\n", "ID is '%s'", id.c_str());
+  CHECK(id == "LPTUSB7\n", "ID is '%s'", id.c_str());
 
   // 1. fast mode, all 256 byte values
   for (int b = 0; b < 256; b++) {
@@ -180,6 +251,68 @@ int main() {
   while (Serial.out.size() > 1) get();
   CHECK(get() == 0, "block abort: status not 0");
   printf("block abort: tested\n");
+
+  // 7. Xplorer: send 256 bytes with 'x'
+  send({'Z'});
+  cartAlive = true;
+  xpMode = 1; xpLastSel = selinHigh(); xpAck = 0; xpBits = 4;
+  send({'W', 2, 0x08});
+  for (int b = 0; b < 256; b++) {
+    Serial.in.push_back('x'); Serial.in.push_back((uint8_t)b); Serial.in.push_back(10);
+  }
+  loop();
+  CHECK(xpRx.size() == 256, "Xplorer send: %zu bytes arrived", xpRx.size());
+  for (size_t i = 0; i < xpRx.size(); i++) CHECK(xpRx[i] == i, "Xplorer send: byte %zu = %02X", i, xpRx[i]);
+  printf("xplorer send: 256 bytes tested\n");
+
+  // 8. Xplorer: receive 256 bytes with 'y', old and newer cartridge
+  for (int newer = 0; newer < 2; newer++) {
+    xpBytes.clear();
+    for (int b = 0; b < 256; b++) xpBytes.push_back((uint8_t)(b ^ 0x5A));
+    xpMode = 2; xpNewer = newer; xpPos = 0; xpStep = 0;
+    send({'W', 2, 0x08});
+    xpLastSel = selinHigh(); xpPresent();
+    send({'y', 0, 1, newer, 10});
+    CHECK(Serial.out.size() == 257, "Xplorer receive: %zu bytes instead of 257", Serial.out.size());
+    for (int b = 0; b < 256 && !Serial.out.empty(); b++) {
+      int v = get();
+      CHECK(v == (b ^ 0x5A), "Xplorer receive (newer=%d): byte %d = %02X", newer, b, v);
+    }
+    CHECK(get() == 1, "Xplorer receive: status not ok");
+  }
+  printf("xplorer receive: 2 x 256 bytes tested\n");
+
+  // 9. Xplorer: start marker missing -> status 2; silent cartridge -> 'x'
+  //    timeout reported by the next 'y'
+  xpBytes.assign(4, 0); xpPos = 0; xpStep = 0; xpPresent(); xpBits = 0;
+  send({'y', 4, 0, 0, 5});
+  CHECK(Serial.out.size() == 5, "Xplorer no-marker: %zu bytes", Serial.out.size());
+  while (Serial.out.size() > 1) get();
+  CHECK(get() == 2, "Xplorer no-marker: status not 2");
+  xpMode = 1; xpAck = 0; xpBits = 4;
+  send({'W', 2, 0x08});
+  xpMode = 3;                                  // cartridge silent
+  send({'x', 0x11, 2});
+  send({'y', 1, 0, 0, 2});
+  get();
+  CHECK(get() == 0, "Xplorer: send timeout not reported by the next 'y'");
+  printf("xplorer errors: tested\n");
+
+  // 10. Xplorer turbo read ('t'), split over two commands (ACK phase continues)
+  send({'Z'});
+  xpBytes.clear();
+  for (int b = 0; b < 300; b++) xpBytes.push_back((uint8_t)(b * 37 + 11));
+  xpMode = 4; xpLastData = -1; xpAck = 0; xpBits = 0;
+  send({'t', 101, 0, 1, 10});
+  send({'t', 199, 0, 0, 10});
+  CHECK(Serial.out.size() == 302, "Xplorer turbo: %zu bytes instead of 302", Serial.out.size());
+  for (int b = 0; b < 300 && !Serial.out.empty(); b++) {
+    if (b == 101) CHECK(get() == 1, "Xplorer turbo: first status not ok");
+    int v = get();
+    CHECK(v == (uint8_t)(b * 37 + 11), "Xplorer turbo: byte %d = %02X", b, v);
+  }
+  CHECK(get() == 1, "Xplorer turbo: status not ok");
+  printf("xplorer turbo: 300 bytes tested\n");
 
   printf(fails ? "\n%d FAILURES\n" : "\nALL OK\n", fails);
   return fails ? 1 : 0;

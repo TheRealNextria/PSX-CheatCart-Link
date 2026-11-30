@@ -6,7 +6,7 @@
   The PC (LPTUSB.dll) sends commands over the virtual COM port:
     'W' reg val   write register (0 = data, 2 = control)       -> no reply
     'R' reg       read register (0 = data, 1 = status, 2 = control) -> 1 byte
-    '?'           identification                               -> "LPTUSB4
+    '?'           identification                               -> "LPTUSB7
 "
     'Z'           reset everything to the initial state
     'X' byte tmo  (fast) exchange 1 byte with the cartridge using the
@@ -17,6 +17,16 @@
                                                                -> n data bytes + 1 status byte (1 = ok)
     'S' lo hi d.. (block send) exchange n = lo + 256*hi (max 256) data
                   bytes, ignore the replies                    -> no reply
+    'x' byte tmo  (Xplorer / X-Link 95) send 1 byte with the Xplorer handshake.
+                  tmo in 100 ms units (0 = 5 s). A timeout is remembered and
+                  reported by the next 'y'                     -> no reply
+    'y' lo hi flags tmo  (Xplorer) receive n = lo + 256*hi bytes. flags bit0 =
+                  cartridge version > 2. tmo in 100 ms units, 0 = forever
+                  (can be aborted with 0x1B)                   -> n data bytes + 1 status byte
+                  (1 = ok, 0 = timeout/abort, 2 = start marker missing)
+    't' lo hi flags tmo  (Xplorer) "turbo" receive of n bytes (PC writes
+                  01h/02h/04h, cartridge toggles ACK). flags bit0 = start of
+                  a transfer (00h/ECh preamble)                -> n data bytes + 1 status byte
   The registers behave like a standard PC parallel port (SPP, with
   bidirectional mode via control bit 5).
 
@@ -35,8 +45,8 @@
 #define NC -1
 
 // Data lines D0..D7  (DB25 pin 2..9)
-// GSPro only uses D0..D4 (pin 2..6). D5..D7 can stay NC.
-const int8_t PIN_DATA[8] = { 2, 3, 4, 5, 6, NC, NC, NC };
+// GSPro only uses D0..D4 (pin 2..6). X-Link 95 (Xplorer) needs all eight.
+const int8_t PIN_DATA[8] = { 2, 3, 4, 5, 6, 7, 8, 9 };
 
 // Status lines (inputs, read by the PC). All five are needed for the V3 cartridge.
 // On the Pro Micro, 10, 16, 14, 15 and A0 are next to each other on the same side.
@@ -46,12 +56,13 @@ const int8_t PIN_PE    = 14;  // DB25 pin 12  nibble bit 1
 const int8_t PIN_SLCT  = 15;  // DB25 pin 13  nibble bit 0
 const int8_t PIN_ERROR = 18;  // DB25 pin 15  "valid" flag (A0)
 
-// Control lines (outputs from the PC). GSPro does not use them; leave them NC.
+// Control lines (outputs from the PC). GSPro does not use them.
+// X-Link 95 uses SELECT IN (pin 17) as the PC's acknowledge when receiving.
 // Driven "open collector": low = pull to GND, high = release.
 const int8_t PIN_STROBE = NC; // DB25 pin 1
 const int8_t PIN_AUTOFD = NC; // DB25 pin 14
 const int8_t PIN_INIT   = NC; // DB25 pin 16
-const int8_t PIN_SELIN  = NC; // DB25 pin 17
+const int8_t PIN_SELIN  = 19; // DB25 pin 17 (A1)
 
 // Level reported for status lines that are NC (open pin with pull-up = 1)
 const uint8_t NC_LEVEL_ACK   = 1;
@@ -67,9 +78,43 @@ static uint8_t dataLatch = 0x00;
 static uint8_t ctrlLatch = 0x04;    // INIT high (inactive), rest inactive
 static bool    dataIsInput = false;
 
+#ifndef LPTUSB_SIM
+// Fast pin access through the AVR port registers (digitalRead/digitalWrite
+// take a few microseconds each). Also makes a data write change all lines of
+// one port at the same moment, with interrupts off across the ports.
+struct FastPin { volatile uint8_t *reg; uint8_t mask; };
+static FastPin fastIn[32];
+static volatile uint8_t *dataPortReg[8];
+static uint8_t dataPortMask[8], dataPortBits[8][8], nDataPorts;
+
+static void initFastPins() {
+  for (int8_t p = 0; p < NUM_DIGITAL_PINS && p < 32; p++) {
+    uint8_t port = digitalPinToPort(p);
+    fastIn[p].reg = port == NOT_A_PIN ? 0 : portInputRegister(port);
+    fastIn[p].mask = port == NOT_A_PIN ? 0 : digitalPinToBitMask(p);
+  }
+  nDataPorts = 0;
+  for (uint8_t i = 0; i < 8; i++) {
+    if (PIN_DATA[i] == NC) continue;
+    volatile uint8_t *r = portOutputRegister(digitalPinToPort(PIN_DATA[i]));
+    uint8_t k = 0;
+    while (k < nDataPorts && dataPortReg[k] != r) k++;
+    if (k == nDataPorts) { dataPortReg[k] = r; dataPortMask[k] = 0; nDataPorts++; }
+    dataPortMask[k] |= digitalPinToBitMask(PIN_DATA[i]);
+    dataPortBits[k][i] = digitalPinToBitMask(PIN_DATA[i]);
+  }
+}
+
+static inline uint8_t level(int8_t pin, uint8_t ncLevel) {
+  if (pin == NC) return ncLevel;
+  return (*fastIn[pin].reg & fastIn[pin].mask) ? 1 : 0;
+}
+#else
+static void initFastPins() {}
 static inline uint8_t level(int8_t pin, uint8_t ncLevel) {
   return pin == NC ? ncLevel : (digitalRead(pin) ? 1 : 0);
 }
+#endif
 
 // open-collector output: high = release (pull-up), low = pull to GND
 static void setOC(int8_t pin, bool high) {
@@ -83,10 +128,24 @@ static void setOC(int8_t pin, bool high) {
 }
 
 static void writeDataPins() {
+#ifndef LPTUSB_SIM
+  uint8_t v[8];
+  for (uint8_t k = 0; k < nDataPorts; k++) {
+    v[k] = 0;
+    for (uint8_t i = 0; i < 8; i++)
+      if ((dataLatch >> i) & 1) v[k] |= dataPortBits[k][i];
+  }
+  uint8_t s = SREG;
+  cli();
+  for (uint8_t k = 0; k < nDataPorts; k++)
+    *dataPortReg[k] = (*dataPortReg[k] & ~dataPortMask[k]) | v[k];
+  SREG = s;
+#else
   for (uint8_t i = 0; i < 8; i++) {
     if (PIN_DATA[i] == NC) continue;
     digitalWrite(PIN_DATA[i], (dataLatch >> i) & 1);
   }
+#endif
 }
 
 static void applyDataDirection() {
@@ -254,6 +313,140 @@ static void sendBlock(uint16_t n) {
   }
 }
 
+// ---- Xplorer (X-Link 95), extracted from Xlink95.exe ----
+// PC -> cartridge: byte on D0..D7, handshake with SELECT IN (control bit 3).
+// cartridge -> PC: 3 bits per step on SLCT (bit0), PE (bit1), BUSY (bit2),
+//                  ACK is the cartridge's strobe.
+// Control is written exactly as X-Link does: 0x00 or 0x08.
+static uint8_t xerr;                    // sticky: an 'x' timed out
+
+static inline uint8_t xAck() { return level(PIN_ACK, NC_LEVEL_ACK); }
+static inline uint8_t xBits() {
+  return level(PIN_SLCT, NC_LEVEL_SLCT) | (level(PIN_PE, NC_LEVEL_PE) << 1) |
+         (level(PIN_BUSY, NC_LEVEL_BUSY) << 2);
+}
+static inline uint8_t xTbl() { return xBits() | (xAck() << 3); }
+
+// tmo in units of 100 ms; 0 = forever (aborted by the PC sending 0x1B)
+static bool xTimedOut(uint32_t t0, uint8_t tmo) {
+  if (tmo) return millis() - t0 >= (uint32_t)tmo * 100;
+  if (Serial.available() && Serial.peek() == 0x1B) {
+    Serial.read();
+    aborted = true;
+    return true;
+  }
+  return false;
+}
+
+static bool xWaitAck(uint8_t want, uint8_t tmo) {
+  uint32_t t0 = millis();
+  while (xAck() != want) if (xTimedOut(t0, tmo)) return false;
+  return true;
+}
+
+static bool xWaitWhile(uint8_t tbl, uint8_t tmo) {
+  uint32_t t0 = millis();
+  while (xTbl() == tbl) if (xTimedOut(t0, tmo)) return false;
+  return true;
+}
+
+// X-Link 0x4130b0: send one byte
+static void xSend(uint8_t b, uint8_t tmo) {
+  if (xerr) return;                     // X-Link stops after a comms error too
+  writeData(b);
+  writeControl(0x00);
+  if (!xWaitAck(1, tmo)) { xerr = 1; return; }
+  writeControl(0x08);
+  if (!xWaitWhile(0x08, tmo)) xerr = 1;
+}
+
+// X-Link 0x4157e0 / 0x415240: receive one byte.
+// 0 = ok, 1 = timeout/abort, 2 = start marker missing
+static uint8_t xRecv(uint8_t *out, bool newer, uint8_t tmo) {
+  if (!xWaitAck(1, tmo)) return 1;
+  uint8_t s1 = xBits();
+  writeControl(0x00);
+  if (!(s1 & 4)) return 2;
+  if (!xWaitAck(0, tmo)) return 1;
+  uint8_t s2 = xBits();
+  writeControl(0x08);
+  if (!xWaitAck(1, tmo)) return 1;
+  uint8_t s3 = xBits();
+  writeControl(0x00);
+  if (!xWaitAck(0, tmo)) return 1;
+  writeControl(0x08);
+  if (newer && !xWaitWhile(0x01, tmo)) return 1;  // cartridge version > 2
+  *out = (uint8_t)(((s1 & 3) << 6) | ((s2 & 7) << 3) | (s3 & 7));
+  return 0;
+}
+
+// 'y': n bytes, then 1 status byte (1 = ok, 0 = timeout/abort, 2 = no start
+// marker). After a failure the rest is padded with 0.
+static void xRecvBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
+  uint8_t chunk[32], fill = 0, st = xerr ? 0 : 1;
+  aborted = false;
+  xerr = 0;
+  for (uint16_t i = 0; i < n; i++) {
+    uint8_t v = 0;
+    if (st == 1) {
+      uint8_t r = xRecv(&v, flags & 1, tmo);
+      if (r) { st = (r == 2) ? 2 : 0; v = 0; }
+    }
+    chunk[fill++] = v;
+    if (fill == sizeof(chunk)) { Serial.write(chunk, fill); fill = 0; }
+  }
+  if (fill) Serial.write(chunk, fill);
+  Serial.write(st);
+}
+
+// 't': X-Link 0x413740 "turbo" receive. The PC writes 01h/02h/04h on the data
+// lines, the cartridge answers each with an ACK toggle and 3 bits.
+// flags bit0 = start of a transfer: data 00h, wait for status 4, data ECh,
+// wait for status != 4. The ACK phase continues across 't' commands.
+static uint8_t tAck;
+
+static bool xWaitTbl(uint8_t tbl, uint8_t tmo) {
+  uint32_t t0 = millis();
+  while (xTbl() != tbl) if (xTimedOut(t0, tmo)) return false;
+  return true;
+}
+
+static bool tStep(uint8_t out, uint8_t tmo, uint8_t *bits) {
+  writeData(out);
+  tAck ^= 1;
+  if (!xWaitAck(tAck, tmo)) return false;
+  *bits = xBits();
+  return true;
+}
+
+static void xTurboBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
+  uint8_t chunk[32], fill = 0, st = xerr ? 0 : 1;
+  aborted = false;
+  xerr = 0;
+  if (st && (flags & 1)) {
+    writeData(0x00);
+    if (!xWaitTbl(4, tmo)) st = 0;
+    else {
+      writeData(0xEC);
+      if (!xWaitWhile(4, tmo)) st = 0;
+    }
+    tAck = 0;
+  }
+  for (uint16_t i = 0; i < n; i++) {
+    uint8_t v = 0, a, b, c;
+    if (st == 1) {
+      if (tStep(0x01, tmo, &a) && tStep(0x02, tmo, &b) && tStep(0x04, tmo, &c))
+        v = (uint8_t)(((a & 3) << 6) | ((b & 7) << 3) | (c & 7));
+      else
+        st = 0;
+    }
+    chunk[fill++] = v;
+    if (fill == sizeof(chunk)) { Serial.write(chunk, fill); fill = 0; }
+  }
+  if (fill) Serial.write(chunk, fill);
+  Serial.write(st);
+}
+
 static int waitByte() {
   uint32_t t = millis();
   while (!Serial.available()) {
@@ -263,6 +456,7 @@ static int waitByte() {
 }
 
 void setup() {
+  initFastPins();
   resetState();
   Serial.begin(115200);        // baud rate does not matter over USB, but NOT 1200 (= bootloader)
 }
@@ -305,12 +499,36 @@ void loop() {
         sendBlock(n);
         break;
       }
+      case 'x': {
+        int b = waitByte(); if (b < 0) break;
+        int t = waitByte(); if (t < 0) break;
+        if (t == 0) t = 50;              // never wait forever: the stream holds more commands
+        xSend((uint8_t)b, (uint8_t)t);
+        break;
+      }
+      case 'y': {
+        int lo = waitByte(); if (lo < 0) break;
+        int hi = waitByte(); if (hi < 0) break;
+        int f  = waitByte(); if (f < 0) break;
+        int t  = waitByte(); if (t < 0) break;
+        xRecvBlock((uint16_t)(lo | (hi << 8)), (uint8_t)f, (uint8_t)t);
+        break;
+      }
+      case 't': {
+        int lo = waitByte(); if (lo < 0) break;
+        int hi = waitByte(); if (hi < 0) break;
+        int f  = waitByte(); if (f < 0) break;
+        int t  = waitByte(); if (t < 0) break;
+        xTurboBlock((uint16_t)(lo | (hi << 8)), (uint8_t)f, (uint8_t)t);
+        break;
+      }
       case 0x1B:
         break;                 // abort outside an 'X': ignore
       case '?':
-        Serial.print(F("LPTUSB4\n"));
+        Serial.print(F("LPTUSB7\n"));
         break;
       case 'Z':
+        xerr = 0;
         resetState();
         break;
       default:
