@@ -117,6 +117,29 @@ internal sealed class ValueDialog : FireDialog
     }
 }
 
+/// <summary>Asks for a value to write to one address right now.</summary>
+internal sealed class SetValueDialog : FireDialog
+{
+    private readonly TextBox _value = new();
+
+    public uint Value { get; private set; }
+
+    public SetValueDialog(uint address, uint current, SearchSize size) : base("Set Value")
+    {
+        AddText($"Write a new value at {address:X8}h ({(int)size * 8} bit) now. " +
+                "The game can change it again later; for a value that stays, use Add to Cheats.");
+        _value.Text = current.ToString(CultureInfo.InvariantCulture);
+        AddField("Value", _value, "Decimal (100), or hex as 0x64, $64 or 64h");
+        AddButtons(() =>
+        {
+            if (!TryNumber(_value.Text, out var v) || v > MaxFor(size)) return $"Enter a value from 0 to {MaxFor(size)}.";
+            Value = v;
+            return null;
+        });
+        Shown += (_, _) => { _value.Focus(); _value.SelectAll(); };
+    }
+}
+
 /// <summary>Turns a found address into a cheat in the cheat list.</summary>
 internal sealed class AddCheatDialog : FireDialog
 {

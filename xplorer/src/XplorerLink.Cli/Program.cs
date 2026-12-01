@@ -91,6 +91,17 @@ try
             else Dump(data, addr);
             break;
         }
+        case "write":
+        {
+            // write <addr> <hex bytes, e.g. 11223344>
+            uint addr = ParseNum(argList[1]);
+            var hex = string.Concat(argList.Skip(2)).Replace(" ", "");
+            var data = Convert.FromHexString(hex);
+            var sw = Stopwatch.StartNew();
+            x.SetMem(addr, data, null, cts.Token);
+            Console.WriteLine($"wrote {data.Length} bytes at {addr:X8} in {sw.ElapsedMilliseconds} ms, reply OK");
+            break;
+        }
         case "cheats":
         {
             var sw = Stopwatch.StartNew();

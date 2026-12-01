@@ -22,6 +22,13 @@ internal sealed class MemoryForm : Form
         Font = new Font("Consolas", 9.5f), BackColor = Theme.Field, ForeColor = Theme.Text,
         BorderStyle = BorderStyle.FixedSingle,
     };
+    private readonly TextBox _writeBox = new()
+    {
+        Width = 300, BackColor = Theme.Field, ForeColor = Theme.Accent,
+        BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 10f),
+        PlaceholderText = "hex bytes, e.g. 63 00",
+    };
+    private readonly FireButton _writeButton = new() { Text = "Write", Width = 90 };
     private byte[]? _data;
     private uint _dataAddr;
 
@@ -46,16 +53,24 @@ internal sealed class MemoryForm : Form
         bar.Controls.AddRange([Lbl("Address"), _addrBox, Lbl("Length"), _lenBox, _modeBox, _readButton, _saveButton]);
         foreach (Control c in bar.Controls) c.Margin = new Padding(3, c is Label ? 6 : 2, 3, 0);
 
+        var writeBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(8, 2, 8, 0), BackColor = Color.Transparent, WrapContents = false };
+        writeBar.Controls.AddRange([Lbl("Write at Address"), _writeBox, _writeButton]);
+        foreach (Control c in writeBar.Controls) c.Margin = new Padding(3, c is Label ? 6 : 2, 3, 0);
+
         _hex.Dock = DockStyle.Fill;
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 10), BackColor = Color.Transparent };
         body.Controls.Add(_hex);
         Controls.Add(body);
+        Controls.Add(writeBar);
         Controls.Add(bar);
 
         _hex.Text = "Address and length are hex. GetMem works in the Xplorer menu;" + Environment.NewLine +
-                    "TurboGetMem is the trainer's fast read and works in a game.";
+                    "TurboGetMem is the trainer's fast read and works in a game." + Environment.NewLine + Environment.NewLine +
+                    "Write sends the hex bytes to the address with SetMem (5753h) and reads them back." + Environment.NewLine +
+                    "PS1 values are little endian: 99 as a 16-bit value is 63 00.";
 
         _readButton.Click += async (_, _) => await ReadAsync();
+        _writeButton.Click += async (_, _) => await WriteAsync();
         _saveButton.Click += (_, _) => Save();
         _main.BusyChanged += SyncButtons;
         FormClosed += (_, _) => _main.BusyChanged -= SyncButtons;
@@ -75,6 +90,7 @@ internal sealed class MemoryForm : Form
     private void SyncButtons()
     {
         _readButton.Enabled = _main.Connected && !_main.Busy;
+        _writeButton.Enabled = _main.Connected && !_main.Busy;
         _saveButton.Enabled = _data is not null && !_main.Busy;
     }
 
@@ -101,6 +117,42 @@ internal sealed class MemoryForm : Form
                 SyncButtons();
             };
         }, (int)len);
+    }
+
+    private async Task WriteAsync()
+    {
+        var hex = _writeBox.Text.Replace(" ", "").Replace(",", "").Replace("-", "");
+        if (!TryHex(_addrBox.Text, out uint addr) || hex.Length == 0 || hex.Length % 2 != 0 ||
+            !hex.All(Uri.IsHexDigit) || hex.Length / 2 > 0x10000)
+        {
+            MessageBox.Show(this, "Enter a hex address above, and the bytes to write as hex pairs (e.g. 63 00).",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var data = Convert.FromHexString(hex);
+        if (MessageBox.Show(this,
+                $"Write {data.Length} byte(s) at {addr:X8}h?{Environment.NewLine}{Environment.NewLine}" +
+                "A wrong address can make the game or the Xplorer menu hang (a reset fixes that; the cartridge flash is not touched).",
+                "Write", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            return;
+        bool turbo = _modeBox.SelectedIndex == 1;
+        await _main.RunAsync("Writing", (c, p, ct) =>
+        {
+            var sw = Stopwatch.StartNew();
+            c.SetMem(addr, data, p, ct);
+            var ms = sw.ElapsedMilliseconds;
+            // read back with the mode chosen for reading (GetMem in the menu, turbo in a game)
+            var back = turbo ? c.TurboGetMem(addr, data.Length, null, ct) : c.GetMem(addr, data.Length, null, ct);
+            bool same = back.AsSpan().SequenceEqual(data);
+            var text = HexFormat.Format(back, addr, 4096);
+            return () =>
+            {
+                _hex.Text = text;
+                _main.SetStatus(same
+                    ? $"Wrote {data.Length} bytes at {addr:X8} in {ms} ms, read back OK"
+                    : $"Wrote {data.Length} bytes at {addr:X8} (reply OK), but the read-back differs: the game may have changed it already");
+            };
+        }, data.Length);
     }
 
     private void Save()

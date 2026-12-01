@@ -49,6 +49,7 @@ public sealed class XplorerClient : IDisposable
     private const ushort CmdTurboGetMem = 0x5754;
     private const ushort CmdGetState = 0x5757;
     private const ushort CmdBurn = 0x5755;
+    private const ushort CmdSetMem = 0x5753;
 
     /// <summary>RAM buffer X-Link uses for 5755h (from X-Link's upload log).</summary>
     public const uint BurnBuffer = 0x80080000;
@@ -191,6 +192,28 @@ public sealed class XplorerClient : IDisposable
         if (r1 != 'O')
             throw new XplorerException(
                 $"Checksum not accepted by the cartridge (reply '{(char)r1}{(char)r2}', sum {sum:X4}h).");
+    }
+
+    /// <summary>
+    /// 5753h SetMem: Tx(5753h, Addr32, Len32, Data[Len]), then the checksum exchange;
+    /// the cartridge answers "OK", or "CF" when the sum is wrong.
+    /// </summary>
+    public void SetMem(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (data.Length == 0) throw new ArgumentException("No data to write.", nameof(data));
+        Command(CmdSetMem);
+        _link.Send32(address);
+        _link.Send32((uint)data.Length);
+        const int chunk = 1024;
+        for (int pos = 0; pos < data.Length; pos += chunk)
+        {
+            ct.ThrowIfCancellationRequested();
+            int n = Math.Min(chunk, data.Length - pos);
+            _link.Send(data.AsSpan(pos, n));
+            _link.Flush();
+            progress?.Report(pos + n);
+        }
+        ExchangeChecksum(Sum16(data), turbo: false, ct);
     }
 
     /// <summary>

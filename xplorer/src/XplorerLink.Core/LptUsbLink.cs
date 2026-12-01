@@ -54,7 +54,12 @@ public sealed class LptUsbLink : IDisposable
             if (link.Firmware != RequiredId)
                 throw new XplorerException(
                     $"{portName}: adapter firmware '{link.Firmware}' found, '{RequiredId}' required.");
-            link.Raw((byte)'Z');
+            // No 'Z' here: its reset sets the control register to 04h, which asserts SELECT IN,
+            // the Xplorer's "byte ready" strobe. The cartridge then reads a phantom byte and gets
+            // out of step with the commands (send timeouts on the next connection). Put the lines
+            // in X-Link's idle state instead: data 00h, control 08h.
+            link.WriteRegister(0, 0x00);
+            link.WriteRegister(2, 0x08);
             link.Flush();
             return link;
         }

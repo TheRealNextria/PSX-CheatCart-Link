@@ -223,6 +223,7 @@ internal sealed class MainForm : Form
             if (_search is not null && (int)_search.Size != SelectedSize switch { SearchSize.Byte => 1, SearchSize.Word => 2, _ => 4 })
                 SetStatus("The size applies to the next Begin.");
         };
+        _listMenu.Items.Add("Set Value...", null, async (_, _) => await SetSelectedValueAsync());
         _listMenu.Items.Add("Add to Cheats...", null, (_, _) => AddSelectedToCheats());
         _listMenu.Items.Add("Copy Code", null, (_, _) => CopySelectedCode());
         _list.ContextMenuStrip = _listMenu;
@@ -710,6 +711,33 @@ internal sealed class MainForm : Form
     }
 
     private SearchHit? SelectedHit => _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as SearchHit? : null;
+
+    /// <summary>Writes a new value to the selected address now (SetMem 5753h) and reads it back.</summary>
+    private async Task SetSelectedValueAsync()
+    {
+        if (SelectedHit is not { } hit || _search is null || _client is null) return;
+        var size = _search.Size;
+        using var dlg = new SetValueDialog(hit.Address, hit.Value, size);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        uint v = dlg.Value;
+        var data = new byte[(int)size];
+        for (int i = 0; i < data.Length; i++) data[i] = (byte)(v >> (8 * i));   // little endian
+        var item = _list.SelectedItems[0];
+        await RunAsync("Writing value", (c, _, ct) =>
+        {
+            c.SetMem(hit.Address, data, null, ct);
+            var back = c.TurboGetMem(hit.Address, data.Length, null, ct);
+            uint now = 0;
+            for (int i = 0; i < back.Length; i++) now |= (uint)back[i] << (8 * i);
+            return () =>
+            {
+                item.SubItems[1].Text = $"{now.ToString("X" + data.Length * 2)} ({now})";
+                SetStatus(now == v
+                    ? $"Wrote {v} at {hit.Address:X8}, read back OK"
+                    : $"Wrote {v} at {hit.Address:X8}, but it reads {now} now: the game changed it again");
+            };
+        });
+    }
 
     private void CopySelectedCode()
     {
