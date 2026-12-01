@@ -17,6 +17,12 @@ internal static class Settings
     /// <summary>The last cheat ROM downloaded from the cartridge.</summary>
     public static string RomFile => Path.Combine(Dir, "rom_last.bin");
 
+    /// <summary>The trainer search state, saved after every step.</summary>
+    public static string SearchFile => Path.Combine(Dir, "search.bin");
+
+    /// <summary>The watch list (named addresses).</summary>
+    public static string WatchFile => Path.Combine(Dir, "watch.txt");
+
     /// <summary>ROM backups made before every upload.</summary>
     public static string BackupDir => Path.Combine(Dir, "backups");
 

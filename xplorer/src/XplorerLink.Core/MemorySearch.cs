@@ -169,6 +169,85 @@ public sealed class MemorySearch
                 _history is not null ? _history[i] : []);
     }
 
+    private const string FileMagic = "XLSEARCH1";
+
+    /// <summary>
+    /// Writes the whole search state (gzip), so it can be resumed after the program closed.
+    /// After Begin this includes the 2 MB snapshot (the slow part to read again).
+    /// </summary>
+    public void Save(Stream stream)
+    {
+        using var z = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true);
+        using var w = new BinaryWriter(z);
+        w.Write(FileMagic);
+        w.Write((byte)Size);
+        w.Write(Steps);
+        w.Write(_fresh);
+        w.Write(_snapshot is not null);
+        if (_snapshot is not null) w.Write(_snapshot);
+        w.Write(_offsets.Length);
+        foreach (var o in _offsets) w.Write(o);
+        foreach (var v in _values) w.Write(v);
+        w.Write(_history is not null);
+        if (_history is not null)
+        {
+            foreach (var h in _history)
+            {
+                w.Write(h.Count);
+                foreach (var v in h) w.Write(v);
+            }
+        }
+    }
+
+    /// <summary>Reads a state written by <see cref="Save"/>.</summary>
+    /// <exception cref="InvalidDataException">not a search file, or damaged</exception>
+    public static MemorySearch Load(Stream stream)
+    {
+        try
+        {
+            using var z = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true);
+            using var r = new BinaryReader(z);
+            if (r.ReadString() != FileMagic) throw new InvalidDataException("Not a search file.");
+            var size = (SearchSize)r.ReadByte();
+            if (size is not (SearchSize.Byte or SearchSize.Word or SearchSize.Dword)) throw new InvalidDataException("Bad value size.");
+            var s = new MemorySearch(size) { Steps = r.ReadInt32(), _fresh = r.ReadBoolean() };
+            if (r.ReadBoolean())
+            {
+                s._snapshot = r.ReadBytes(RamSize);
+                if (s._snapshot.Length != RamSize) throw new InvalidDataException("Snapshot cut short.");
+            }
+            int n = r.ReadInt32();
+            if (n < 0 || n > RamSize) throw new InvalidDataException("Bad count.");
+            s._offsets = new int[n];
+            s._values = new uint[n];
+            for (int i = 0; i < n; i++)
+            {
+                int o = r.ReadInt32();
+                if (o < 0 || o > RamSize - (int)size || o % (int)size != 0 || (i > 0 && o <= s._offsets[i - 1]))
+                    throw new InvalidDataException("Bad address list.");
+                s._offsets[i] = o;
+            }
+            for (int i = 0; i < n; i++) s._values[i] = r.ReadUInt32();
+            if (r.ReadBoolean())
+            {
+                s._history = new List<uint>[n];
+                for (int i = 0; i < n; i++)
+                {
+                    int m = r.ReadInt32();
+                    if (m < 0 || m > 100_000) throw new InvalidDataException("Bad history.");
+                    var h = new List<uint>(m);
+                    for (int k = 0; k < m; k++) h.Add(r.ReadUInt32());
+                    s._history[i] = h;
+                }
+            }
+            return s;
+        }
+        catch (EndOfStreamException)
+        {
+            throw new InvalidDataException("Search file cut short.");
+        }
+    }
+
     private static uint Read(byte[] d, int o, int size) => size switch
     {
         1 => d[o],

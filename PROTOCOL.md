@@ -72,6 +72,16 @@ GSPro does not use a clock (no `GetTickCount`/`timeGetTime`). Timeouts are
 counters, sometimes with `Sleep(1)`. A slower link (USB, ~1 ms per read)
 therefore causes no false timeouts. It only makes things slower.
 
+The opposite is not true: **the firmware must not be too fast** on the cartridge
+side. The firmware's nibble exchange (`'X'`, `'B'`, `'S'`) uses `digitalRead`
+and `digitalWrite`, one pin after the other (D0..D7, so the flag on D4 comes
+after the nibble). That gives a few microseconds between the steps, about what a
+PC's parallel port does. With the fast port-register access that the Xplorer
+commands use, the GameShark (Pro 3.2) connected, but the code list download
+stalled after the first command and uploads failed. With the slow access it
+works, also in block mode. Keep the V3 path slow; the Xplorer path (`'x'`, `'y'`,
+`'t'`) can stay fast.
+
 ## Fast mode (`Fast=1`, default)
 
 With individual register access a nibble costs 3–4 USB reads, so a byte takes

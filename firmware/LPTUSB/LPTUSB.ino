@@ -75,7 +75,7 @@ const uint8_t NC_LEVEL_ERROR = 1;
 // ============================================================
 
 static uint8_t dataLatch = 0x00;
-static uint8_t ctrlLatch = 0x04;    // INIT high (inactive), rest inactive
+static uint8_t ctrlLatch = 0x0C;    // INIT high (inactive), SELECT IN low (Xplorer idle)
 static bool    dataIsInput = false;
 
 #ifndef LPTUSB_SIM
@@ -221,7 +221,10 @@ static void resetState() {
 
   dataLatch = 0x00;
   dataIsInput = true;          // force applyDataDirection to set the pins
-  ctrlLatch = 0x04;
+  // 0Ch like a PC parallel port after boot. SELECT IN must be low: high is the
+  // Xplorer's "byte ready", and a cartridge that sees it waits for a byte that
+  // never comes (phantom byte, or a black screen after a console reset).
+  ctrlLatch = 0x0C;
   writeControl(ctrlLatch);     // set control lines, data as output
   writeDataPins();
 }
@@ -231,9 +234,24 @@ static void resetState() {
 // can be aborted by the PC sending byte 0x1B.
 static bool aborted;
 
+// The Datel V3 exchange keeps the pin timing of LPTUSB4: digitalRead and
+// digitalWrite, one pin after the other (D0..D7, so the flag on D4 comes after
+// the nibble). The fast port-register access added for the Xplorer made the
+// GameShark's code list download stall; LPTUSB4 with this timing works.
+static inline uint8_t levelSlow(int8_t pin, uint8_t ncLevel) {
+  return pin == NC ? ncLevel : (digitalRead(pin) ? 1 : 0);
+}
+
+static void writeDataSlow(uint8_t v) {
+  dataLatch = v;
+  if (dataIsInput) return;
+  for (uint8_t i = 0; i < 8; i++)
+    if (PIN_DATA[i] != NC) digitalWrite(PIN_DATA[i], (v >> i) & 1);
+}
+
 static bool waitError(uint8_t want, uint8_t tmo) {
   uint32_t t = millis();
-  while (level(PIN_ERROR, NC_LEVEL_ERROR) != want) {
+  while (levelSlow(PIN_ERROR, NC_LEVEL_ERROR) != want) {
     if (tmo) {
       if (millis() - t >= tmo) return false;
     } else if (Serial.available() && Serial.peek() == 0x1B) {
@@ -246,18 +264,18 @@ static bool waitError(uint8_t want, uint8_t tmo) {
 }
 
 static uint8_t nibbleIn() {
-  return (level(PIN_SLCT, 1) << 0) | (level(PIN_PE, 1) << 1) |
-         (level(PIN_ACK, 1) << 2)  | (level(PIN_BUSY, 1) << 3);
+  return (levelSlow(PIN_SLCT, 1) << 0) | (levelSlow(PIN_PE, 1) << 1) |
+         (levelSlow(PIN_ACK, 1) << 2)  | (levelSlow(PIN_BUSY, 1) << 3);
 }
 
 // Behaves like GSPro 0x40aca1: on a timeout in the first wait step, continue anyway;
 // on a timeout in the second wait step, the nibble is 0.
 static uint8_t exchangeNibble(uint8_t out, uint8_t tmo, bool *ok) {
-  writeData((out & 0x0F) | 0x10);       // nibble + flag
+  writeDataSlow((out & 0x0F) | 0x10);   // nibble + flag
   if (!waitError(1, tmo)) *ok = false;
-  if (aborted) { writeData(0); return 0; }
+  if (aborted) { writeDataSlow(0); return 0; }
   uint8_t v = nibbleIn();
-  writeData(0);                         // clear flag
+  writeDataSlow(0);                     // clear flag
   if (!waitError(0, tmo)) { *ok = false; v = 0; }
   return v;
 }
@@ -329,6 +347,10 @@ static inline uint8_t xTbl() { return xBits() | (xAck() << 3); }
 
 // tmo in units of 100 ms; 0 = forever (aborted by the PC sending 0x1B)
 static bool xTimedOut(uint32_t t0, uint8_t tmo) {
+  if (!Serial.dtr()) {                  // PC closed the port (DTR off): stop waiting
+    aborted = true;
+    return true;
+  }
   if (tmo) return millis() - t0 >= (uint32_t)tmo * 100;
   if (Serial.available() && Serial.peek() == 0x1B) {
     Serial.read();
@@ -350,14 +372,22 @@ static bool xWaitWhile(uint8_t tbl, uint8_t tmo) {
   return true;
 }
 
+// Idle state of the lines, as X-Link leaves them: data 00h, SELECT IN low.
+// Used after every failed or aborted transfer, so a hung console does not keep
+// seeing "byte ready" (or a turbo step) until the adapter is unplugged.
+static void xIdle() {
+  writeControl((ctrlLatch & 0x04) | 0x08);
+  writeData(0x00);
+}
+
 // X-Link 0x4130b0: send one byte
 static void xSend(uint8_t b, uint8_t tmo) {
   if (xerr) return;                     // X-Link stops after a comms error too
   writeData(b);
   writeControl(0x00);
-  if (!xWaitAck(1, tmo)) { xerr = 1; return; }
+  if (!xWaitAck(1, tmo)) { xerr = 1; xIdle(); return; }
   writeControl(0x08);
-  if (!xWaitWhile(0x08, tmo)) xerr = 1;
+  if (!xWaitWhile(0x08, tmo)) { xerr = 1; xIdle(); }
 }
 
 // X-Link 0x4157e0 / 0x415240: receive one byte.
@@ -390,7 +420,7 @@ static void xRecvBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
     uint8_t v = 0;
     if (st == 1) {
       uint8_t r = xRecv(&v, flags & 1, tmo);
-      if (r) { st = (r == 2) ? 2 : 0; v = 0; }
+      if (r) { st = (r == 2) ? 2 : 0; v = 0; xIdle(); }
     }
     chunk[fill++] = v;
     if (fill == sizeof(chunk)) { Serial.write(chunk, fill); fill = 0; }
@@ -421,6 +451,7 @@ static bool tStep(uint8_t out, uint8_t tmo, uint8_t *bits) {
 
 static void xTurboBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
   uint8_t chunk[32], fill = 0, st = xerr ? 0 : 1;
+  uint8_t st0 = st;
   aborted = false;
   xerr = 0;
   if (st && (flags & 1)) {
@@ -445,6 +476,7 @@ static void xTurboBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
   }
   if (fill) Serial.write(chunk, fill);
   Serial.write(st);
+  if (st0 && !st) xIdle();              // failed in this block (not already failed before)
 }
 
 static int waitByte() {

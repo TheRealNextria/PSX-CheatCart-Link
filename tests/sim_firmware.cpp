@@ -36,7 +36,9 @@ uint32_t millis() { return simMillis; }
 
 struct FakeSerial {
   std::deque<uint8_t> in, out;
+  bool dtrOn = true;
   void begin(long) {}
+  bool dtr() { return dtrOn; }
   int available() { return (int)in.size(); }
   int read() { if (in.empty()) return -1; int c = in.front(); in.pop_front(); return c; }
   int peek() { return in.empty() ? -1 : in.front(); }
@@ -296,6 +298,19 @@ int main() {
   send({'y', 1, 0, 0, 2});
   get();
   CHECK(get() == 0, "Xplorer: send timeout not reported by the next 'y'");
+  // after the timeout the lines must be back in the idle state (data 00h, SELECT IN low),
+  // not left on "byte ready" with the byte on the data lines
+  CHECK(dataLatch == 0 && (ctrlLatch & 0x08) && !selinHigh(),
+        "Xplorer: lines not idle after a send timeout (data %02X, control %02X)", dataLatch, ctrlLatch);
+  // PC closes the port (DTR off) during an endless wait: the firmware stops waiting
+  xpMode = 3;
+  Serial.dtrOn = false;
+  send({'y', 1, 0, 0, 0});
+  Serial.dtrOn = true;
+  CHECK(Serial.out.size() == 2, "Xplorer: wait not stopped by DTR off (%zu bytes)", Serial.out.size());
+  get();
+  CHECK(get() == 0, "Xplorer: DTR off did not give status 0");
+  CHECK(dataLatch == 0 && !selinHigh(), "Xplorer: lines not idle after DTR off");
   printf("xplorer errors: tested\n");
 
   // 10. Xplorer turbo read ('t'), split over two commands (ACK phase continues)
@@ -312,7 +327,18 @@ int main() {
     CHECK(v == (uint8_t)(b * 37 + 11), "Xplorer turbo: byte %d = %02X", b, v);
   }
   CHECK(get() == 1, "Xplorer turbo: status not ok");
+  // turbo read with a silent cartridge: status 0 and the lines back to idle
+  xpMode = 3;
+  send({'t', 10, 0, 0, 2});
+  CHECK(Serial.out.size() == 11, "Xplorer turbo timeout: %zu bytes", Serial.out.size());
+  while (Serial.out.size() > 1) get();
+  CHECK(get() == 0, "Xplorer turbo timeout: status not 0");
+  CHECK(dataLatch == 0 && !selinHigh(), "Xplorer turbo timeout: lines not idle (data %02X)", dataLatch);
   printf("xplorer turbo: 300 bytes tested\n");
+
+  // power-up / 'Z' state: SELECT IN low (Xplorer idle), data 00h
+  send({'Z'});
+  CHECK(dataLatch == 0 && ctrlLatch == 0x0C && !selinHigh(), "reset state: data %02X, control %02X", dataLatch, ctrlLatch);
 
   printf(fails ? "\n%d FAILURES\n" : "\nALL OK\n", fails);
   return fails ? 1 : 0;

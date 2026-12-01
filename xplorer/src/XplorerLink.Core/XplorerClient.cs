@@ -42,6 +42,13 @@ public sealed class XplorerClient : IDisposable
     public const uint RomAddress = 0x1F000000;
     public const int RomLength = 0x80000;          // 512 KB, what X-Link's cheat download reads
 
+    /// <summary>
+    /// Longer reads are split into commands of this size. A cancel only takes effect between two
+    /// commands: a cartridge stopped in the middle of a transfer keeps waiting for the PC (the game
+    /// stays frozen and it does not answer a new connect until the console is reset).
+    /// </summary>
+    public const int ReadChunk = 16 * 1024;
+
     private const ushort CmdGetByte = 0x5702;
     private const ushort CmdGetMem = 0x5747;
     private const ushort CmdFreeze = 0x574C;
@@ -106,16 +113,18 @@ public sealed class XplorerClient : IDisposable
     /// <summary>5702h: one byte from a 32-bit address.</summary>
     public byte GetByte(uint address, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();       // only before the command, never halfway
         Command(CmdGetByte);
         _link.Send32(address);
-        return ReceiveByte(ct);
+        return ReceiveByte(CancellationToken.None);
     }
 
     /// <summary>5757h: is the console in the Xplorer menu or in a game?</summary>
     public CartState GetState(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         Command(CmdGetState);
-        return ReceiveByte(ct) switch
+        return ReceiveByte(CancellationToken.None) switch
         {
             0x58 => CartState.Menu,   // 'X'
             0x47 => CartState.Game,   // 'G'
@@ -138,30 +147,36 @@ public sealed class XplorerClient : IDisposable
     }
 
     /// <summary>5747h GetMem: normal read with checksum check.</summary>
-    public byte[] GetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    public byte[] GetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default) =>
+        ReadChunked(address, length, turbo: false, progress, ct);
+
+    /// <summary>5754h TurboGetMem: the trainer's fast read (mainly in game).</summary>
+    public byte[] TurboGetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default) =>
+        ReadChunked(address, length, turbo: true, progress, ct);
+
+    /// <summary>Reads in commands of <see cref="ReadChunk"/> bytes; cancel is checked between them.</summary>
+    private byte[] ReadChunked(uint address, int length, bool turbo, IProgress<int>? progress, CancellationToken ct)
     {
         if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
-        Command(CmdGetMem);
-        _link.Send32(address);
-        _link.Send32((uint)length);
-
         var data = new byte[length];
         for (int pos = 0; pos < length;)
         {
-            int n = Math.Min(LptUsbLink.MaxBlock, length - pos);
-            _link.Receive(n, _newer, ct).CopyTo(data, pos);
+            ct.ThrowIfCancellationRequested();
+            int n = Math.Min(ReadChunk, length - pos);
+            int before = pos;
+            var part = ReadOne(address + (uint)pos, n, turbo,
+                progress is null ? null : k => progress.Report(before + k));
+            part.CopyTo(data, pos);
             pos += n;
-            progress?.Report(pos);
         }
-        ExchangeChecksum(Sum16(data), turbo: false, ct);
         return data;
     }
 
-    /// <summary>5754h TurboGetMem: the trainer's fast read (mainly in game).</summary>
-    public byte[] TurboGetMem(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    // One complete read command. Deliberately not cancellable: it always runs to the checksum
+    // exchange so the cartridge ends its transfer (a dead cartridge still ends in the idle timeout).
+    private byte[] ReadOne(uint address, int length, bool turbo, Action<int>? progress)
     {
-        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
-        Command(CmdTurboGetMem);
+        Command(turbo ? CmdTurboGetMem : CmdGetMem);
         _link.Send32(address);
         _link.Send32((uint)length);
 
@@ -169,26 +184,28 @@ public sealed class XplorerClient : IDisposable
         for (int pos = 0; pos < length;)
         {
             int n = Math.Min(LptUsbLink.MaxBlock, length - pos);
-            _link.TurboReceive(n, start: pos == 0, ct).CopyTo(data, pos);
+            var block = turbo ? _link.TurboReceive(n, start: pos == 0) : _link.Receive(n, _newer);
+            block.CopyTo(data, pos);
             pos += n;
-            progress?.Report(pos);
+            progress?.Invoke(pos);
         }
-        ExchangeChecksum(Sum16(data), turbo: true, ct);
+        ExchangeChecksum(Sum16(data), turbo);
         return data;
     }
 
     // Tx(sum MSB) Rx, Tx(sum LSB) Rx, then 2 reply bytes: "OK", or "BG" (bad checksum).
     // Turbo: data lines 01h during the exchange and 00h before the reply (as X-Link).
-    private void ExchangeChecksum(ushort sum, bool turbo, CancellationToken ct)
+    private void ExchangeChecksum(ushort sum, bool turbo)
     {
+        var none = CancellationToken.None;
         if (turbo) _link.WriteRegister(0, 0x01);
         _link.Send((byte)(sum >> 8));
-        ReceiveByte(ct);
+        ReceiveByte(none);
         _link.Send((byte)sum);
-        ReceiveByte(ct);
+        ReceiveByte(none);
         if (turbo) _link.WriteRegister(0, 0x00);
-        var r1 = ReceiveByte(ct);
-        var r2 = ReceiveByte(ct);
+        var r1 = ReceiveByte(none);
+        var r2 = ReceiveByte(none);
         if (r1 != 'O')
             throw new XplorerException(
                 $"Checksum not accepted by the cartridge (reply '{(char)r1}{(char)r2}', sum {sum:X4}h).");
@@ -201,19 +218,20 @@ public sealed class XplorerClient : IDisposable
     public void SetMem(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (data.Length == 0) throw new ArgumentException("No data to write.", nameof(data));
+        // cancel only before the command: a half-sent write leaves the cartridge waiting for the rest
+        ct.ThrowIfCancellationRequested();
         Command(CmdSetMem);
         _link.Send32(address);
         _link.Send32((uint)data.Length);
         const int chunk = 1024;
         for (int pos = 0; pos < data.Length; pos += chunk)
         {
-            ct.ThrowIfCancellationRequested();
             int n = Math.Min(chunk, data.Length - pos);
             _link.Send(data.AsSpan(pos, n));
             _link.Flush();
             progress?.Report(pos + n);
         }
-        ExchangeChecksum(Sum16(data), turbo: false, ct);
+        ExchangeChecksum(Sum16(data), turbo: false);
     }
 
     /// <summary>
@@ -237,7 +255,11 @@ public sealed class XplorerClient : IDisposable
         const int chunk = 1024;
         for (int pos = 0; pos < image.Length; pos += chunk)
         {
-            ct.ThrowIfCancellationRequested();
+            // stopping halfway leaves the cartridge waiting for the rest: report it as an error
+            // (the caller disconnects), not as a clean cancel. Without the checksum nothing is burned.
+            if (ct.IsCancellationRequested)
+                throw new XplorerException(
+                    "Upload cancelled halfway. Nothing was written to the flash. Press RESET on the PS1, then connect again.");
             _link.Send(image.AsSpan(pos, chunk));
             _link.Flush();                     // blocks while the adapter is busy: real progress
             sending?.Report(pos + chunk);

@@ -11,7 +11,9 @@ namespace XplorerLink;
 ///   't' lo hi flags tmo  turbo receive n bytes (+ 1 status byte)
 ///   'W' reg value        write a port register (0 = data, 2 = control)
 ///   '?'                  identification ("LPTUSB7")
-///   'Z'                  reset the adapter state
+///   'Z'                  reset the adapter state (not used: see Open)
+/// The firmware puts the lines back to idle after a failed or aborted transfer, and
+/// stops waiting when the port is closed (DTR off).
 /// Sends are queued and written in one go before the next read.
 /// </summary>
 public sealed class LptUsbLink : IDisposable
@@ -206,7 +208,10 @@ public sealed class LptUsbLink : IDisposable
             if (_port.IsOpen)
             {
                 _pending.Clear();
-                _port.Write(new[] { Abort }, 0, 1);
+                // stop a pending wait, then leave the lines idle (data 00h, SELECT IN low):
+                // a cartridge that still sees "byte ready" hangs on the next console reset
+                _port.Write([Abort, (byte)'W', 0, 0x00, (byte)'W', 2, 0x08], 0, 7);
+                _port.BaseStream.Flush();
             }
         }
         catch

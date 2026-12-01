@@ -124,10 +124,15 @@ internal sealed class SetValueDialog : FireDialog
 
     public uint Value { get; private set; }
 
-    public SetValueDialog(uint address, uint current, SearchSize size) : base("Set Value")
+    public SetValueDialog(uint address, uint current, SearchSize size)
+        : this("Set Value", $"Write a new value at {address:X8}h ({(int)size * 8} bit) now. " +
+                            "The game can change it again later; to keep it, use Lock Value or Add to Cheats.", current, size)
     {
-        AddText($"Write a new value at {address:X8}h ({(int)size * 8} bit) now. " +
-                "The game can change it again later; for a value that stays, use Add to Cheats.");
+    }
+
+    public SetValueDialog(string title, string text, uint current, SearchSize size) : base(title)
+    {
+        AddText(text);
         _value.Text = current.ToString(CultureInfo.InvariantCulture);
         AddField("Value", _value, "Decimal (100), or hex as 0x64, $64 or 64h");
         AddButtons(() =>
@@ -152,9 +157,11 @@ internal sealed class AddCheatDialog : FireDialog
     public string CheatName => _name.Text.Trim();
     public List<CheatCode> Codes { get; private set; } = [];
 
-    public AddCheatDialog(uint address, uint value, SearchSize size, IEnumerable<string> games, string? lastGame)
+    public AddCheatDialog(uint address, uint value, SearchSize size, IEnumerable<string> games, string? lastGame,
+        string? cheatName = null)
         : base("Add to Cheats")
     {
+        if (cheatName is not null) _name.Text = cheatName;
         AddText($"Address {address:X8}h ({(int)size * 8} bit). The cheat keeps the value below at this address.");
         _game.Items.AddRange(games.Cast<object>().ToArray());
         _game.Text = lastGame ?? "";
@@ -183,5 +190,73 @@ internal sealed class AddCheatDialog : FireDialog
             return null;
         });
         Shown += (_, _) => { _name.Focus(); _name.SelectionStart = _name.Text.Length; };
+    }
+}
+
+/// <summary>Mem Edit: new hex bytes for a double-clicked byte.</summary>
+internal sealed class HexBytesDialog : FireDialog
+{
+    private readonly TextBox _bytes = new() { Font = new Font("Consolas", 10f), CharacterCasing = CharacterCasing.Upper };
+
+    public byte[] Data { get; private set; } = [];
+
+    public HexBytesDialog(uint address, byte current) : base("Edit Bytes")
+    {
+        AddText($"Write at {address:X8}h now. One byte, or more hex pairs to write the following bytes too.");
+        _bytes.Text = current.ToString("X2");
+        AddField("Hex bytes", _bytes, "e.g. 63, or 0F 00 for a 16-bit 15");
+        AddButtons(() =>
+        {
+            var hex = _bytes.Text.Replace(" ", "").Replace(",", "").Replace("-", "");
+            if (hex.Length == 0 || hex.Length % 2 != 0 || !hex.All(Uri.IsHexDigit) || hex.Length > 512)
+                return "Enter hex pairs, e.g. 63 or 0F 00.";
+            Data = Convert.FromHexString(hex);
+            return null;
+        });
+        Shown += (_, _) => { _bytes.Focus(); _bytes.SelectAll(); };
+    }
+}
+
+/// <summary>Adds or edits a watch list entry.</summary>
+internal sealed class WatchEntryDialog : FireDialog
+{
+    private readonly ComboBox _game = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat };
+    private readonly TextBox _name = new();
+    private readonly TextBox _address = new() { Font = new Font("Consolas", 10f) };
+    private readonly ComboBox _size = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+
+    public string GameName => _game.Text.Trim();
+    public string EntryName => _name.Text.Trim();
+    public uint Address { get; private set; }
+    public SearchSize ValueSize => _size.SelectedIndex switch { 0 => SearchSize.Byte, 2 => SearchSize.Dword, _ => SearchSize.Word };
+
+    public WatchEntryDialog(string title, WatchEntry? entry, IEnumerable<string> games, string? game) : base(title)
+    {
+        AddText("A named RAM address. The Watch window shows its value and can lock it.");
+        _game.Items.AddRange(games.Cast<object>().ToArray());
+        _game.Text = string.IsNullOrEmpty(entry?.Game) ? game ?? "" : entry.Game;
+        AddField("Game", _game, "Pick a game from the list, or type a new name");
+        _name.Text = entry?.Name ?? "";
+        AddField("Name", _name, "For example: Ammo slot 3");
+        _address.Text = entry is null ? "" : entry.Address.ToString("X8");
+        AddField("Address (hex)", _address, "RAM address, e.g. 800C8789");
+        _size.Items.AddRange(["8 bit", "16 bit", "32 bit"]);
+        _size.SelectedIndex = (entry?.Size ?? SearchSize.Byte) switch { SearchSize.Byte => 0, SearchSize.Dword => 2, _ => 1 };
+        AddField("Size", _size);
+        AddButtons(() =>
+        {
+            if (GameName.Length == 0) return "Enter a game name.";
+            if (EntryName.Length == 0) return "Enter a name.";
+            var t = _address.Text.Trim();
+            if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) t = t[2..];
+            if (t.EndsWith('h') || t.EndsWith('H')) t = t[..^1];
+            if (!uint.TryParse(t, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a)) return "Enter a hex address.";
+            if (PsxMemory.RamAddressFromCode(a) is { } ram) a = ram;   // a cheat code typed as address
+            if (PsxMemory.Check(a, (int)ValueSize, write: true) is { } bad) return bad;
+            if (a % (uint)ValueSize != 0) return $"A {(int)ValueSize * 8}-bit value needs an address that is a multiple of {(int)ValueSize}.";
+            Address = a;
+            return null;
+        });
+        Shown += (_, _) => (_name.Text.Length == 0 ? (Control)_name : _address).Focus();
     }
 }

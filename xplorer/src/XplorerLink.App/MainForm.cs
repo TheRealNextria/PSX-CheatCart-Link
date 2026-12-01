@@ -20,7 +20,7 @@ internal sealed class MainForm : Form
     private readonly Label _cartLabel = Lbl("Not connected");
 
     // tool row
-    private readonly FireButton _trainerButton = new() { Text = "Trainer", Enabled = false };
+    private readonly FireButton _trainerButton = new() { Text = "Watch" };
     private readonly FireButton _memButton = new() { Text = "Mem Edit" };
     private readonly FireButton _infoButton = new() { Text = "Cart Info" };
     private readonly FireButton _prefsButton = new() { Text = "Prefs", Enabled = false };
@@ -70,7 +70,10 @@ internal sealed class MainForm : Form
     private XplorerClient? _client;
     private CancellationTokenSource? _cts;
     private MemoryForm? _memForm;
+    private WatchForm? _watchForm;
     private bool _busy;
+    private Task? _quietTask;     // a background read/write (Auto refresh, Live, locks) in progress
+    private readonly System.Windows.Forms.Timer _lockTimer = new() { Interval = 200 };
     private bool _settingPause;
     private readonly ComboBox _sizeBox = Combo(80);
     private readonly ContextMenuStrip _listMenu = new();
@@ -164,17 +167,22 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(_header);
 
-        foreach (var b in new Control[] { _trainerButton, _prefsButton, _grabButton })
+        foreach (var b in new Control[] { _prefsButton, _grabButton })
             _tips.SetToolTip(b, Later);
         _tips.SetToolTip(_downloadButton, "Download the cheat list from the Xplorer (read only). Save it as an X-Link cheat file or as a ROM backup.");
         _tips.SetToolTip(_editCheatsButton, "View and edit the cheat list (kept on this PC, also works offline)");
         _tips.SetToolTip(_pauseBox, "Freeze / unfreeze the game");
         _tips.SetToolTip(_memButton, "Read memory as a hex dump (GetMem or turbo)");
+        _tips.SetToolTip(_trainerButton, "Watch list: named addresses with their live value; set or lock values (game running)");
 
         _refreshButton.Click += (_, _) => FillPorts();
         _connectButton.Click += async (_, _) => await ToggleConnectAsync();
         _infoButton.Click += (_, _) => ShowInfo();
         _memButton.Click += (_, _) => ShowMemory();
+        _trainerButton.Click += (_, _) => ShowWatch();
+        WatchStore.Load();
+        WatchStore.Changed += SyncLocks;
+        _lockTimer.Tick += async (_, _) => await WriteLocksAsync();
         _stateButton.Click += async (_, _) => await RunAsync("Getting state", (c, _, ct) =>
         {
             var s = c.GetState(ct);
@@ -224,6 +232,8 @@ internal sealed class MainForm : Form
                 SetStatus("The size applies to the next Begin.");
         };
         _listMenu.Items.Add("Set Value...", null, async (_, _) => await SetSelectedValueAsync());
+        _listMenu.Items.Add("Lock Value...", null, (_, _) => AddSelectedToWatch(lockIt: true));
+        _listMenu.Items.Add("Add to Watch...", null, (_, _) => AddSelectedToWatch(lockIt: false));
         _listMenu.Items.Add("Add to Cheats...", null, (_, _) => AddSelectedToCheats());
         _listMenu.Items.Add("Copy Code", null, (_, _) => CopySelectedCode());
         _list.ContextMenuStrip = _listMenu;
@@ -232,6 +242,7 @@ internal sealed class MainForm : Form
 
         FillPorts();
         UpdateUi();
+        Shown += (_, _) => OfferResumeSearch();
     }
 
     private static ComboBox Combo(int width) => new()
@@ -287,6 +298,7 @@ internal sealed class MainForm : Form
         foreach (var b in new Control[] { _infoButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
             b.Enabled = !_busy && connected;
         _memButton.Enabled = true;               // the window itself also works offline
+        _trainerButton.Enabled = true;            // the list can be edited offline
         _beginButton.Enabled = !_busy && connected;
         _sizeBox.Enabled = !_busy;
         for (int i = 0; i < _searchButtons.Length; i++)
@@ -302,6 +314,7 @@ internal sealed class MainForm : Form
 
     private void SetDisconnected(string label)
     {
+        WatchStore.UnlockAll();                  // no lock keeps running unseen after a reconnect
         _client?.Dispose();
         _client = null;
         _cartLabel.Text = label;
@@ -355,33 +368,69 @@ internal sealed class MainForm : Form
     /// Runs a cartridge operation on a worker thread. The work returns an
     /// action that updates the UI afterwards.
     /// </summary>
-    public async Task RunAsync(string what, Func<XplorerClient, IProgress<int>, CancellationToken, Action> work, int total = 0)
+    /// <param name="quiet">short background read (Auto refresh): no status text, progress or
+    /// button changes, so the window does not flicker every second</param>
+    public Task RunAsync(string what, Func<XplorerClient, IProgress<int>, CancellationToken, Action> work, int total = 0,
+        bool quiet = false)
+    {
+        if (!quiet) return RunUserAsync(what, work, total);
+        if (_client is null || _busy) return Task.CompletedTask;
+        var t = RunCoreAsync(what, work, total, true);
+        _quietTask = t;
+        return t;
+    }
+
+    /// <summary>A user action waits for a short background read/write instead of being ignored.</summary>
+    private async Task RunUserAsync(string what, Func<XplorerClient, IProgress<int>, CancellationToken, Action> work, int total)
+    {
+        while (_busy && _quietTask is { IsCompleted: false } q)
+        {
+            try { await q; }
+            catch { /* reported by that task */ }
+        }
+        await RunCoreAsync(what, work, total, false);
+    }
+
+    private async Task RunCoreAsync(string what, Func<XplorerClient, IProgress<int>, CancellationToken, Action> work, int total,
+        bool quiet)
     {
         if (_client is null || _busy) return;
         var client = _client;
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
-        _progress.Value = 0;
-        _progress.Maximum = Math.Max(1, total);
-        var progress = new Progress<int>(n => _progress.Value = n);
-        SetStatus(what + "...");
+        IProgress<int>? progress = null;
+        if (!quiet)
+        {
+            _progress.Value = 0;
+            _progress.Maximum = Math.Max(1, total);
+            progress = new Progress<int>(n => _progress.Value = n);
+            SetStatus(what + "...");
+        }
         _busy = true;
-        UpdateUi();
+        if (!quiet) UpdateUi();
         try
         {
-            var done = await Task.Run(() => work(client, progress, ct), ct);
+            var done = await Task.Run(() => work(client, progress!, ct), ct);
             done();
+        }
+        catch (OperationCanceledException e)
+        {
+            // XplorerClient only cancels between whole commands: the cartridge is still in step
+            ShowError(e);
+            quiet = false;
         }
         catch (Exception e)
         {
             ShowError(e);
             // the cartridge may be out of step now: connect again to start cleanly
             SetDisconnected("Not connected (connect again)");
+            quiet = false;
         }
         finally
         {
             _busy = false;
-            UpdateUi();
+            if (quiet) BusyChanged?.Invoke();
+            else UpdateUi();
         }
     }
 
@@ -600,11 +649,14 @@ internal sealed class MainForm : Form
             var sw = Stopwatch.StartNew();
             var ram = c.TurboGetMem(MemorySearch.RamBase, MemorySearch.RamSize, p, ct);
             var secs = sw.Elapsed.TotalSeconds;
+            var search = MemorySearch.Begin(size, ram);
+            var saved = SaveSearch(search);
             return () =>
             {
-                _search = MemorySearch.Begin(size, ram);
+                _search = search;
                 ShowResults();
-                SetStatus($"Search started ({(int)size * 8} bit) in {secs:F0} s. Change the value in the game, then pick Greater, Less, ...");
+                if (saved is not null) SetStatus(saved);
+                else SetStatus($"Search started ({(int)size * 8} bit) in {secs:F0} s. Change the value in the game, then pick Greater, Less, ...");
             };
         }, MemorySearch.RamSize);
     }
@@ -655,13 +707,73 @@ internal sealed class MainForm : Form
             int was = search.Count;
             search.Apply(op, ram, a, b);
             var secs = sw.Elapsed.TotalSeconds;
+            var saved = SaveSearch(search);
             return () =>
             {
                 _search = search;
                 ShowResults();
-                SetStatus($"{op}: {was:N0} -> {search.Count:N0} possibilities ({total / 1024.0:F1} KB read in {secs:F1} s)");
+                if (saved is not null) SetStatus(saved);
+                else SetStatus($"{op}: {was:N0} -> {search.Count:N0} possibilities ({total / 1024.0:F1} KB read in {secs:F1} s)");
             };
         }, Math.Max(1, total));
+    }
+
+    /// <summary>Saves the search state for the next session; returns an error text or null.</summary>
+    private static string? SaveSearch(MemorySearch search)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Settings.SearchFile)!);
+            var tmp = Settings.SearchFile + ".tmp";
+            using (var f = File.Create(tmp)) search.Save(f);
+            File.Move(tmp, Settings.SearchFile, overwrite: true);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"The search could not be saved ({e.Message}); it still works until the program closes.";
+        }
+    }
+
+    /// <summary>At start: offer to continue the search from the last session.</summary>
+    private void OfferResumeSearch()
+    {
+        var file = new FileInfo(Settings.SearchFile);
+        if (!file.Exists) return;
+        MemorySearch search;
+        try
+        {
+            using var f = file.OpenRead();
+            search = MemorySearch.Load(f);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            SetStatus($"The saved search could not be read ({e.Message}).");
+            return;
+        }
+        var nl = Environment.NewLine;
+        string what = search.Steps == 0 && search.NeedsValue
+            ? "a search without steps"
+            : search.Steps == 0
+                ? "a search right after Begin (2 MB snapshot)"
+                : $"{search.Count:N0} possibilities after {search.Steps} step(s)";
+        var answer = MessageBox.Show(this,
+            $"Continue the search from {file.LastWriteTime:d MMM HH:mm}?{nl}{nl}" +
+            $"{(int)search.Size * 8} bit, {what}.{nl}{nl}" +
+            "This only makes sense when the same game is still running (the addresses can differ " +
+            "after the game was restarted). No starts fresh; the saved search is then deleted.",
+            "Search", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer == DialogResult.Yes)
+        {
+            _search = search;
+            _sizeBox.SelectedIndex = search.Size switch { SearchSize.Byte => 0, SearchSize.Dword => 2, _ => 1 };
+            ShowResults();
+            SetStatus($"Search restored: {(int)search.Size * 8} bit, {search.Count:N0} possibilities.");
+        }
+        else
+        {
+            try { file.Delete(); } catch (IOException) { }
+        }
     }
 
     private static void RequireGame(XplorerClient c, CancellationToken ct)
@@ -749,9 +861,15 @@ internal sealed class MainForm : Form
     private void AddSelectedToCheats()
     {
         if (SelectedHit is not { } hit || _search is null) return;
+        AddCheatFor(this, hit.Address, hit.Value, _search.Size, _lastGame, null);
+    }
+
+    /// <summary>Adds a cheat that keeps <paramref name="value"/> at <paramref name="address"/> to the cheat list.</summary>
+    public void AddCheatFor(IWin32Window owner, uint address, uint value, SearchSize size, string? gameName, string? name)
+    {
         var games = CheatStore.List?.Games.Select(g => g.Name) ?? [];
-        using var dlg = new AddCheatDialog(hit.Address, hit.Value, _search.Size, games, _lastGame);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new AddCheatDialog(address, value, size, games, gameName ?? _lastGame, name);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
 
         if (CheatStore.List is null) CheatStore.SetOpened(new CheatList());
         var list = CheatStore.List!;
@@ -764,7 +882,7 @@ internal sealed class MainForm : Form
         }
         if (game.Cheats.Count >= CheatList.MaxItems)
         {
-            MessageBox.Show(this, $"\"{game.Name}\" already has {CheatList.MaxItems} cheats.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(owner, $"\"{game.Name}\" already has {CheatList.MaxItems} cheats.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         var cheat = new Cheat(dlg.CheatName);
@@ -773,6 +891,125 @@ internal sealed class MainForm : Form
         _lastGame = game.Name;
         CheatStore.SetOpened(list);   // refreshes an open editor; marks the list as edited
         SetStatus($"Added \"{cheat.Name}\" to {game.Name}. Use Upload Cheats to put it on the cartridge.");
+    }
+
+    private void ShowWatch()
+    {
+        if (_watchForm is { IsDisposed: false })
+        {
+            if (_watchForm.WindowState == FormWindowState.Minimized) _watchForm.WindowState = FormWindowState.Normal;
+            _watchForm.Activate();
+            return;
+        }
+        _watchForm = new WatchForm(this);
+        _watchForm.Show(this);
+    }
+
+    /// <summary>Search list: put the selected address in the watch list, optionally locked.</summary>
+    private void AddSelectedToWatch(bool lockIt)
+    {
+        if (SelectedHit is not { } hit || _search is null) return;
+        var size = _search.Size;
+        var entry = WatchStore.Entries.FirstOrDefault(e => e.Address == hit.Address && e.Size == size);
+        if (entry is null)
+        {
+            var games = WatchStore.Games.Concat(CheatStore.List?.Games.Select(g => g.Name) ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
+            var proposal = new WatchEntry { Address = hit.Address, Size = size };
+            using var dlg = new WatchEntryDialog("Add to Watch", proposal, games, WatchStore.LastGame ?? _lastGame);
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            entry = new WatchEntry { Game = dlg.GameName, Name = dlg.EntryName, Address = dlg.Address, Size = dlg.ValueSize };
+            WatchStore.SetValue(entry, hit.Value);
+            WatchStore.Add(entry);
+        }
+        ShowWatch();
+        _watchForm?.ShowGame(entry.Game);
+        if (lockIt) LockWithDialog(_watchForm ?? (IWin32Window)this, entry);
+    }
+
+    /// <summary>Asks for the value and locks the entry at it.</summary>
+    public void LockWithDialog(IWin32Window owner, WatchEntry e)
+    {
+        using var dlg = new SetValueDialog("Lock Value",
+            $"Keep {e.Address:X8}h ({(int)e.Size * 8} bit) at this value: it is written again 5 times a second " +
+            "while the program is connected. Unlock it in the Watch window.",
+            e.Locked ? e.LockValue : e.Current ?? 0, e.Size);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        e.LockValue = dlg.Value;
+        e.Locked = true;
+        WatchStore.Update();
+        SetStatus($"{e.Name} locked at {e.Format(e.LockValue)}");
+    }
+
+    /// <summary>Starts or stops the lock timer when locks are added or removed.</summary>
+    private void SyncLocks()
+    {
+        bool any = WatchStore.LockedCount > 0;
+        if (any && !_lockTimer.Enabled) _lockTimer.Start();
+        else if (!any) _lockTimer.Stop();
+    }
+
+    /// <summary>Writes all locked values once (a background write, skipped while something else runs).</summary>
+    private async Task WriteLocksAsync()
+    {
+        if (_client is null || _busy) return;
+        var writes = WatchStore.Entries.Where(e => e.Locked)
+            .Select(e => new MemoryWrite(e.Address, CheatPoke.Bytes(e.LockValue, e.Size))).ToList();
+        if (writes.Count == 0) return;
+        await RunAsync("", (c, _, ct) =>
+        {
+            foreach (var w in writes) c.SetMem(w.Address, w.Data, null, ct);
+            return () => { };
+        }, quiet: true);
+    }
+
+    /// <summary>Writes one value now (Watch: Set Value) and reads it back.</summary>
+    public async Task WriteValueAsync(WatchEntry e, uint value)
+    {
+        var data = CheatPoke.Bytes(value, e.Size);
+        await RunAsync("Writing value", (c, _, ct) =>
+        {
+            c.SetMem(e.Address, data, null, ct);
+            var now = CheatPoke.Value(c.TurboGetMem(e.Address, data.Length, null, ct), 0, e.Size);
+            return () =>
+            {
+                WatchStore.SetValue(e, now);
+                WatchStore.RaiseValuesRead();
+                SetStatus(now == value
+                    ? $"Wrote {value} at {e.Address:X8}, read back OK"
+                    : $"Wrote {value} at {e.Address:X8}, but it reads {now} now: the game changed it again (use Lock Value)");
+            };
+        });
+    }
+
+    /// <summary>
+    /// Runs cheat code steps once (Edit Cheats: Test now): each condition is read first, the write is
+    /// done only when they all hold. Returns (written, skipped), or null when it failed.
+    /// </summary>
+    public async Task<(int Written, int Skipped)?> PokeAsync(List<PokeStep> steps, string what)
+    {
+        (int, int)? result = null;
+        await RunAsync(what, (c, _, ct) =>
+        {
+            int written = 0, skipped = 0;
+            foreach (var s in steps)
+            {
+                bool all = true;
+                foreach (var k in s.Conditions)
+                {
+                    var now = (ushort)CheatPoke.Value(c.TurboGetMem(k.Address, 2, null, ct), 0, SearchSize.Word);
+                    if (!k.Holds(now)) { all = false; break; }
+                }
+                if (!all) { skipped++; continue; }
+                c.SetMem(s.Write.Address, s.Write.Data, null, ct);
+                written++;
+            }
+            return () =>
+            {
+                result = (written, skipped);
+                SetStatus($"{what}: {written} write(s) done" + (skipped > 0 ? $", {skipped} skipped (condition not met)" : ""));
+            };
+        });
+        return result;
     }
 
     private CheatForm? _cheatForm;
@@ -785,7 +1022,7 @@ internal sealed class MainForm : Form
             _cheatForm.Activate();
             return;
         }
-        _cheatForm = new CheatForm();
+        _cheatForm = new CheatForm(this);
         _cheatForm.Show(this);
     }
 

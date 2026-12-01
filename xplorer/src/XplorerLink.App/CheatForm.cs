@@ -44,15 +44,24 @@ internal sealed class CheatForm : Form
         Font = new Font("Consolas", 10.5f), BackColor = Theme.Field, ForeColor = Theme.Accent,
         BorderStyle = BorderStyle.FixedSingle, CharacterCasing = CharacterCasing.Upper,
     };
+    private readonly TextBox _decoded = new()
+    {
+        Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false,
+        Font = new Font("Consolas", 9f), BackColor = Theme.Back1, ForeColor = Theme.TextDim,
+        BorderStyle = BorderStyle.FixedSingle, TabStop = false,
+    };
     private readonly FireButton _apply = new() { Text = "Apply", Width = 90 };
+    private readonly FireButton _test = new() { Text = "Test now", Width = 90 };
+    private readonly MainForm _main;
     private readonly Label _error = new() { AutoSize = false, BackColor = Color.Transparent, ForeColor = Color.FromArgb(255, 120, 90) };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 24, Padding = new Padding(12, 4, 0, 0), BackColor = Color.Transparent, ForeColor = Theme.TextDim };
 
     private bool _loading;     // true while the fields are filled from the selection
     private bool _dirty;       // fields changed but not applied yet
 
-    public CheatForm()
+    public CheatForm(MainForm main)
     {
+        _main = main;
         Text = "Edit Cheats";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
@@ -72,10 +81,10 @@ internal sealed class CheatForm : Form
         foreach (Control c in bar.Controls) c.Margin = new Padding(3, c is TextBox ? 5 : 2, 3, 0);
 
         // right-hand edit panel
-        var edit = new Panel { Dock = DockStyle.Right, Width = 300, Padding = new Padding(8, 4, 10, 10), BackColor = Color.Transparent };
+        var edit = new Panel { Dock = DockStyle.Right, Width = 360, Padding = new Padding(8, 4, 10, 10), BackColor = Color.Transparent };
         var editTop = new Panel { Dock = DockStyle.Top, Height = 80, BackColor = Color.Transparent };
         _nameLabel.Location = new Point(0, 4);
-        _name.SetBounds(0, 24, 282, 26);
+        _name.SetBounds(0, 24, 342, 26);
         _name.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _codesLabel.Location = new Point(0, 58);
         editTop.Controls.AddRange([_nameLabel, _name, _codesLabel]);
@@ -86,9 +95,22 @@ internal sealed class CheatForm : Form
         editBottom.Controls.Add(_error);
         editBottom.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Color.Transparent });
         editBottom.Controls.Add(_apply);
+        _test.Dock = DockStyle.Right;
+        _test.Height = 30;
+        editBottom.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Color.Transparent });
+        editBottom.Controls.Add(_test);
         _codes.Dock = DockStyle.Fill;
+        var decodedPanel = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(0, 24, 0, 0), BackColor = Color.Transparent };
+        decodedPanel.Controls.Add(new Label
+        {
+            Text = "Decoded (information only, the list keeps the codes as above)",
+            AutoSize = true, Location = new Point(0, 4), BackColor = Color.Transparent, ForeColor = Theme.TextDim,
+        });
+        _decoded.Dock = DockStyle.Fill;
+        decodedPanel.Controls.Add(_decoded);
         // docking order: the control added first is laid out last, so Fill goes first
         edit.Controls.Add(_codes);
+        edit.Controls.Add(decodedPanel);
         edit.Controls.Add(editBottom);
         edit.Controls.Add(editTop);
 
@@ -110,13 +132,17 @@ internal sealed class CheatForm : Form
         tips.SetToolTip(_open, "Open an X-Link cheat file (.txt)");
         tips.SetToolTip(_saveText, "Save the list as an X-Link cheat file (.txt)");
         tips.SetToolTip(_saveRom, "Save the last ROM downloaded from the cartridge (.bin)");
+        tips.SetToolTip(_test, "Write this cheat's codes into the running game once, to try it before uploading " +
+            "(8/16/32-bit writes and 7x/9x conditions; encrypted codes are decrypted first)");
 
         _filter.TextChanged += (_, _) => { if (TryApply()) Rebuild(null); };
         _tree.BeforeSelect += (_, e) => { if (!TryApply()) e.Cancel = true; };
         _tree.AfterSelect += (_, _) => ShowSelection();
         _name.TextChanged += (_, _) => { if (!_loading) _dirty = true; };
-        _codes.TextChanged += (_, _) => { if (!_loading) _dirty = true; };
+        _codes.TextChanged += (_, _) => { if (!_loading) _dirty = true; ShowDecoded(); };
         _apply.Click += (_, _) => TryApply();
+        _test.Click += async (_, _) => await TestAsync();
+        _main.BusyChanged += SyncButtons;
         _addGame.Click += (_, _) => AddGame();
         _addCheat.Click += (_, _) => AddCheat();
         _delete.Click += (_, _) => DeleteSelected();
@@ -137,6 +163,7 @@ internal sealed class CheatForm : Form
         {
             CheatStore.Replaced -= OnReplaced;
             CheatStore.Changed -= UpdateStatus;
+            _main.BusyChanged -= SyncButtons;
         };
 
         Rebuild(null);
@@ -236,7 +263,32 @@ internal sealed class CheatForm : Form
         _apply.Enabled = tag is not null;
         _loading = false;
         _dirty = false;
+        ShowDecoded();
         SyncButtons();
+    }
+
+    /// <summary>Fills the Decoded box from the code lines as they are typed.</summary>
+    private void ShowDecoded()
+    {
+        if (!_codes.Enabled)
+        {
+            _decoded.Text = "";
+            return;
+        }
+        var lines = new List<string>();
+        foreach (var raw in _codes.Text.Split('\n'))
+        {
+            var t = raw.Trim();
+            if (t.Length == 0) continue;
+            if (!CheatCode.TryParse(t, out var code)) { lines.Add($"{t,-13}  not a code"); continue; }
+            if (code.IsNoCode) { lines.Add("NoCode"); continue; }
+            int key = XplorerCode.Key(code);
+            if (XplorerCode.Decrypt(code) is not { } plain)
+                lines.Add($"{code}  encryption {key}: unknown");
+            else
+                lines.Add($"{plain}  {XplorerCode.Describe(plain)}");
+        }
+        _decoded.Text = string.Join(Environment.NewLine, lines);
     }
 
     private void SyncButtons()
@@ -247,6 +299,7 @@ internal sealed class CheatForm : Form
         _addCheat.Enabled = hasList && tag is not null;
         _delete.Enabled = tag is not null;
         _up.Enabled = _down.Enabled = tag is Cheat;
+        _test.Enabled = tag is Cheat && _main.Connected && !_main.Busy;
         _saveText.Enabled = hasList;
         _saveRom.Enabled = File.Exists(Settings.RomFile);
     }
@@ -267,6 +320,26 @@ internal sealed class CheatForm : Form
     // ------------------------------------------------------------ edits
 
     /// <summary>Writes the name/code fields into the selected item. False when they are not valid.</summary>
+    /// <summary>Test now: write the selected cheat's codes once with SetMem.</summary>
+    private async Task TestAsync()
+    {
+        if (!TryApply() || _tree.SelectedNode?.Tag is not Cheat cheat) return;
+        var steps = CheatPoke.ToSteps(cheat.Codes, out var error);
+        if (steps is null)
+        {
+            _error.Text = error;
+            return;
+        }
+        _error.Text = "";
+        _status.Text = $"Testing \"{cheat.Name}\"...";
+        var r = await _main.PokeAsync(steps, $"Test \"{cheat.Name}\"");
+        _status.Text = r is not { } done
+            ? "Test failed (see the main window)."
+            : $"\"{cheat.Name}\" written once ({done.Written} write(s)" +
+              (done.Skipped > 0 ? $", {done.Skipped} skipped: condition not met" : "") +
+              "). The game may change the value again; once uploaded, the cartridge keeps writing it.";
+    }
+
     private bool TryApply()
     {
         if (!_dirty) return true;

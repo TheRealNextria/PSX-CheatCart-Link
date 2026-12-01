@@ -177,9 +177,20 @@ internal static class Theme
             g.FillPath(fill, x);
     }
 
-    /// <summary>The badge as a window icon.</summary>
+    private static Icon? _appIcon;
+
+    /// <summary>
+    /// The badge as a window icon: XplorerLink.ico (also the exe icon), with all sizes so the
+    /// title bar and taskbar each get a sharp one; drawn here if the resource is missing.
+    /// </summary>
     public static Icon EmblemIcon()
     {
+        if (_appIcon is null)
+        {
+            using var s = typeof(Theme).Assembly.GetManifestResourceStream("XplorerLink.ico");
+            if (s is not null) _appIcon = new Icon(s);
+        }
+        if (_appIcon is not null) return _appIcon;
         using var bmp = new Bitmap(64, 64);
         using (var g = Graphics.FromImage(bmp))
         {

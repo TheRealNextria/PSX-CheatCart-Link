@@ -8,10 +8,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>XplorerLink</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- the Theme.PaintEmblem badge at 16..256 px (made from that code) -->
+    <ApplicationIcon>XplorerLink.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\XplorerLink.Core\XplorerLink.Core.csproj" />
+    <EmbeddedResource Include="XplorerLink.ico" LogicalName="XplorerLink.ico" />
   </ItemGroup>
 
 </Project>
