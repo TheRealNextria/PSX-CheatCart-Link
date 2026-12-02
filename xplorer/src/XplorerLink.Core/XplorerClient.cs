@@ -2,9 +2,12 @@ using System.Text;
 
 namespace XplorerLink;
 
-/// <summary>Cartridge information block at 1F023000h (80h bytes).</summary>
+/// <summary>Cartridge information block (80h bytes), at 1F023000h on 2.00x; see <see cref="XplorerRom"/>.</summary>
 public sealed record CartInfo(string Release, string Date, byte Type, byte Version, byte[] Raw)
 {
+    /// <summary>Where the block was found on the cartridge (it moved between releases).</summary>
+    public uint Address { get; init; } = XplorerClient.InfoAddress;
+
     /// <summary>Version &gt; 2 needs the extra wait after each received byte.</summary>
     public bool Newer => Version > 2;
 
@@ -17,7 +20,9 @@ public sealed record CartInfo(string Release, string Date, byte Type, byte Versi
             return Encoding.ASCII.GetString(b, start, end - start).Trim();
         }
 
-        var release = Str(raw, 0x00, 0x20);
+        var release = Str(raw, 0x00, 0x20).Replace('\t', ' ');
+        int r = release.IndexOf("rel", StringComparison.Ordinal);
+        if (r > 0) release = release[r..];                  // "release 2.19 PRO" without "(C) 1997-9 FCD" 
         var date = Str(raw, 0x20, 0x10);
         return new CartInfo(release, date, raw[0x38], raw[0x39], raw);
     }
@@ -96,9 +101,18 @@ public sealed class XplorerClient : IDisposable
         for (uint a = 0x1F00007F; a >= 0x1F00007C; a--)
             GetByte(a, ct);
 
-        // version unknown yet: read the info block without the extra wait
+        // version unknown yet: read the info block without the extra wait.
+        // Its address depends on the release: try each until one holds the block.
         _newer = false;
-        Info = CartInfo.Parse(GetMem(InfoAddress, InfoLength, null, ct));
+        foreach (var a in XplorerRom.InfoAddresses)
+        {
+            var raw = GetMem(a, InfoLength, null, ct);
+            if (!XplorerRom.IsInfoBlock(raw)) continue;
+            Info = CartInfo.Parse(raw) with { Address = a };
+            break;
+        }
+        if (Info is null)
+            throw new XplorerException("The cartridge answers, but no Xplorer information block was found (unknown firmware).");
         _newer = Info.Newer;
     }
 

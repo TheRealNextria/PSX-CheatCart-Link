@@ -521,8 +521,16 @@ internal sealed class MainForm : Form
                 "Upload Cheats", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
             return;
 
+        if (XplorerRom.MajorRelease(_client?.Info?.Release) >= 3 && MessageBox.Show(this,
+                $"This cartridge ({_client!.Info!.Release}) stores its cheat list compressed.{nl}{nl}" +
+                $"Xplorer Link compresses the list exactly like FCD's own tool (checked byte for byte against 21 " +
+                $"FX / LIT ROMs), but uploading to a 3.x / 4.x cartridge has not been tested on real hardware yet.{nl}{nl}" +
+                $"The backup of step 1 is kept. Continue?",
+                "Upload Cheats", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
         // work on a copy: the editor may stay open during the upload
-        var upload = CheatList.FromXlinkText(list.ToXlinkText());
+        var upload = list.Clone();
         (byte[] Image, string Backup, string Reply)? burned = null;
         await RunAsync("Uploading cheats", (c, p, ct) =>
         {

@@ -5,7 +5,28 @@ PlayStation cheat cartridge. It talks to the cartridge through the LPTUSB
 adapter (firmware `LPTUSB7`, see `../firmware`). It needs no patched exe, no
 DLL shim and no registry settings.
 
-Status: works with the LPTUSB7 adapter; tested with Xplorer firmware 2.008.
+Status: works with the LPTUSB7 adapter; tested on hardware with Xplorer firmware 2.008 and 2.19 PRO.
+
+Supported cartridge firmware (checked against 45 ROM dumps, Xplorer / Xploder / X-Terminator):
+
+| Release | Cheat list | Download | Upload |
+|---|---|---|---|
+| 1.09x, 1.97 (V1) | 1F023000h (1.091: 1F01F000h) | yes | yes |
+| 2.00x (V2) | 1F025000h | yes | yes |
+| 2.1x, 2.2x (PRO) | 1F02B000h | yes | yes |
+| 3.x, 4.x (FX, LIT, petitPRO, DX) | compressed (LZW) | yes | yes, not yet tested on hardware |
+
+The app finds the information block ("(C) 1997… FCD … release …") and follows its pointer to the
+list, so no addresses per release are needed. Names may use the firmware's word codes 01h..07h
+("Infinite", "Unlimited", " Lives", "Player", " Energy", " Time", "Money"); they are shown as
+words, and an upload uses them again when the cartridge's own list did. An unchanged list uploads
+byte for byte the same.
+
+Compressed lists (3.x / 4.x): header with the compressed and the decoded size (32 bit LE each), then
+14-bit LZW codes, MSB first; the dictionary holds codes 256..3FFEh and is not reset, 3FFFh ends the
+stream, then the last byte is filled with 0 bits and one 00 byte follows. The decoded data is the
+list plus 4 FF bytes. Xplorer Link compresses exactly like this; for 20 of the 21 FX / LIT ROM dumps
+the result is byte for byte the same as FCD's own (the 21st differs only in that final padding byte).
 
 | Feature | Command | State |
 |---|---|---|

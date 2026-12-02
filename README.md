@@ -194,7 +194,10 @@ What it does:
   (for example a cheat code as an address) cannot hang the console.
 - **Pause PSX**: freeze and continue the game. ROM backup and cartridge info.
 
-Tested with an Xplorer (firmware release 2.008) on Windows 11. A full 2 MB
+Tested on Windows 11 with an Xplorer 2.008 and a 2.19 PRO. The cheat list can be read from
+every release (1.x to 4.x, including the compressed lists of the FX / LIT carts) and uploaded to
+all of them (uploading to 3.x / 4.x is not yet tested on hardware); see
+[`xplorer/README.md`](xplorer/README.md). A full 2 MB
 trainer "Begin" takes about 10 minutes (the cartridge sends about 3.5 KB/s);
 the following steps read only the addresses that are left. Cancel stops after
 the current 16 KB part, so the game always continues. See

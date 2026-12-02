@@ -72,7 +72,7 @@ try
     switch (argList[0])
     {
         case "info":
-            Dump(info.Raw, XplorerClient.InfoAddress);
+            Dump(info.Raw, info.Address);
             break;
         case "state":
             Console.WriteLine($"state: {x.GetState(cts.Token)}");

@@ -382,7 +382,7 @@ internal sealed class InfoForm : Form
                 $"Date     : {info.Date}{Environment.NewLine}" +
                 $"Type     : {info.Type}{Environment.NewLine}" +
                 $"Version  : {info.Version}{Environment.NewLine}{Environment.NewLine}" +
-                HexFormat.Format(info.Raw, XplorerClient.InfoAddress),
+                HexFormat.Format(info.Raw, info.Address),
         };
         var ok = new FireButton { Text = "OK", Location = new Point(538, 322), Width = 90, DialogResult = DialogResult.OK };
         Controls.Add(text);
