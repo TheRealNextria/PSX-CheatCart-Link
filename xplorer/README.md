@@ -57,7 +57,11 @@ dotnet build -c Release
 ## Notes
 
 - Close X-Link 95 first. Only one program can open the adapter's COM port.
-- After an error or a cancel, the app disconnects. Connect again to put the
-  cartridge handshake back in step.
+- Cancel stops between two commands (reads go in parts of 16 KB), so the
+  cartridge and the game always continue and the app stays connected.
+- After an error the app disconnects. Connect again to put the cartridge
+  handshake back in step.
+- Running it needs the .NET 10 Desktop Runtime; building it needs the .NET 10
+  SDK.
 - The protocol is described in `../PROTOCOL.md` ("Xplorer protocol") and on
   the psx-spx "Cheat Devices" page.
