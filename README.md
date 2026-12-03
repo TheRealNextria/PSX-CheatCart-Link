@@ -135,8 +135,8 @@ What it does:
   image for a flash programmer.
 - **Memory window**, **trainer search** and **Test now** in a running game.
 
-Tested on a GameShark Pro 3.2: connecting and downloading the code list.
-Uploading and the memory functions are not yet tested on hardware. Details,
+Tested on a GameShark Pro 3.2: connecting, and downloading and uploading the
+code list. The memory functions are not yet tested on hardware. Details,
 the supported releases and the command-line tool are in
 [`apps/shark-link/README.md`](apps/shark-link/README.md).
 
@@ -271,8 +271,8 @@ python tools/patch_exe.py "GSPro Modded.exe" "legacy/gspro-usb/GSPro USB.exe"
 
 - Only V3 GameShark / Action Replay boards on the parallel port. Older boards
   with a "Comms Link" card (Equalizer, V2) do not work yet.
-- Shark Link: code list upload and the memory functions are not yet tested on
-  hardware.
+- Shark Link: the memory functions (memory window, trainer search, Test now)
+  are not yet tested on hardware.
 - Xplorer Link: uploading to 3.x / 4.x and Grab on 4.x are not yet tested on
   hardware.
 - GSPro USB: memory cards (the hidden Game Saves tab) and cartridge upgrade

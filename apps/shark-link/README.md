@@ -8,9 +8,9 @@ workflow follow Xplorer Link (`../xplorer-link`).
 
 Status: all 18 GameShark ROM dumps and a real cartridge download parse and
 rebuild byte for byte offline. Tested on hardware with a GameShark Pro 3.2:
-connecting and downloading the code list (the same list as GSPro gets).
-Uploading the code list and the memory functions are not yet tested on
-hardware.
+connecting, downloading the code list (the same list as GSPro gets) and
+uploading it (an unchanged and an edited list, both read back exactly). Memory
+read / write, trainer search and Test now are not yet tested on hardware.
 
 ## Which cartridges
 
