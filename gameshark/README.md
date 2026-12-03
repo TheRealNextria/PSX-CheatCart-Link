@@ -1,0 +1,168 @@
+# Shark Link
+
+A modern Windows replacement for Datel's GSPro ("PSX Utilities"), for the
+PlayStation GameShark / Action Replay (Datel V3 boards). It talks to the
+cartridge through the LPTUSB adapter (firmware `LPTUSB7`, see `../firmware`).
+It needs no patched exe, no DLL shim and no registry settings. Layout and
+workflow follow Xplorer Link (`../xplorer`).
+
+Status: all 18 GameShark ROM dumps and a real cartridge download parse and
+rebuild byte for byte offline. Tested on hardware with a GameShark Pro 3.2:
+connecting and downloading the code list (the same list as GSPro gets).
+Uploading the code list and the memory functions are not yet tested on
+hardware.
+
+## Which cartridges
+
+Code list download and upload over the cable work with the **Pro 3.1 and 3.2
+releases** only: GameShark Pro 3.1 / 3.2 and the Datel sister cartridges with
+the same 3.2 menu. This was found by unpacking the menu program of each ROM in
+`PSX cart roms\X_ROMS_extracted` (`ar3.enc` in the ROM's file table,
+LZARI-packed) and reading its command table:
+
+| Release | Type / version sent by 66h | Main menu commands | Code list over the cable |
+|---|---|---|---|
+| GameShark Pro 3.2 | 1 / 131h | 64h-67h, 6Fh, 72h-75h, 77h-7Dh | yes |
+| Action Replay Pro (UK) 3.2 | 2 / 131h | the same | yes (not tested on hardware) |
+| Pro Action Replay 3 (Japan) 3.2 | 3 / 131h | the same | yes (not tested on hardware) |
+| Game Buster (Germany) 3.2 | 4 / 131h | the same | yes (not tested on hardware) |
+| Action Replay Pro (France) 3.2 | 5 / 131h | the same | yes (not tested on hardware) |
+| GameShark Pro 3.1 | 1 / 12Fh | the same, the same 7Ch / 7Dh code | yes (GSPro refuses it: it asks for 131h) |
+| GameShark Pro 3.0 | 1 / 12Ch | 65h, 66h, 67h, 72h | no |
+| Action Replay Pro (France) 3.0 | 5 / 12Dh | 64h-67h, 72h-75h, 77h-7Bh (no 7Ch / 7Dh) | no |
+| GameShark 2.41, 2.42; Action Replay 2.8, 2.81; Pro Action Replay 2 2.5, 2.6; Game Buster 2.81; Equalizer 3.0, 3.1 | – | the menu does not answer the cable | no |
+| GameShark 1.99 - 2.4 and the Action Replay / Game Buster / Equalizer releases with `psx..2.bin` | – | an older link (`I` / `D`, `O` -> `N`, then a command via AAh) | no |
+
+The Japanese list uses half-width katakana in its names (bytes A1h..DFh). Shark
+Link shows them as katakana and writes them to text files as the same single
+bytes, as Shift-JIS does.
+
+Shark Link refuses Download and Upload on other cartridges. The ROM dumps of
+all releases can still be opened in Edit Cheats and saved as a ROM image with a
+new list, for a flash programmer.
+
+| Feature | Command | State |
+|---|---|---|
+| Connect, get in step (nibble 3, then `G`/`g`, `T`/`t`) | – | done |
+| Menu or game | 65h | done |
+| Cartridge type and version (main menu) | 66h | done |
+| Download the code list (main menu) | 7Dh | done |
+| Upload the code list: backup of the old list, send, flash write, read back and compare | 7Ch, 7Dh | done |
+| Code list editor (kept in %APPDATA%\SharkLink\cheats.txt, GSPro text format) | – | done |
+| Open GameShark ROM dumps (1.99 to Pro 3.2), save a ROM image with an edited list | – | done |
+| Read / write memory in a game (Memory window) | 01h / 02h | done |
+| Trainer search (Begin, Greater, Less, ...), state kept in %APPDATA%\SharkLink\search.bin | 01h | done |
+| Test now in Edit Cheats (80/30 writes, Dx/Ex conditions, 50 repeaters) | 01h / 02h | done |
+
+## Backups
+
+The GameShark does not give out its own ROM: in a game, reads of
+1F000000h..1F03FFFFh are answered with RAM from 80010000h, and the main menu
+has no memory read at all. A full ROM backup over the cable is therefore not
+possible. Instead, every upload first downloads the list that is on the
+cartridge and keeps it, exactly as it came, in `%APPDATA%\SharkLink\backups`
+(`codes_before_upload_*.bin`, plus a `.txt` copy). That is everything an upload
+replaces. **Backups...** in the main window opens such a file as the working
+list, so Upload Codes puts it back.
+
+Before anything is sent, the list is encoded, decoded again and compared. After
+the upload the list is downloaded again and compared byte for byte.
+
+## ROM formats
+
+Checked against the 18 dumps in `PSX cart roms\X_ROMS_extracted\gameshark`
+(`sharklink roundtrip <folder>`): every list is found and rebuilt byte for
+byte, and so is the whole ROM image.
+
+| Release | Chip | List | Format |
+|---|---|---|---|
+| 1.99 | 128 KB | 1C000h | V1 |
+| 2.0, 2.1, 2.2 | 256 KB | 2C000h (area up to 3B000h) | V2 |
+| 2.3, 2.4 | 256 KB | 24000h | V2 |
+| 2.41, 2.42, Pro 3.0, 3.1, 3.2 | 256 / 384 KB | 1F000h (area up to 34000h = 86016 bytes) | V2 |
+| Pro 3.2 | 512 KB | 5F000h | V2 |
+
+V2 (also what the cartridge sends and receives over the cable):
+
+```
+list  := gameCount (4 bytes, big endian), game * gameCount, [00h]
+game  := name 00h, cheatCount (1 byte), cheat * cheatCount
+cheat := name 00h, flags (bit 7 = on by default, bits 0-6 = code count), code * count
+code  := address (4 bytes, big endian), value (2 bytes, big endian)
+```
+
+V1 (GameShark 1.99):
+
+```
+game  := name 00h, '0'+cheatCount, '0'+masterCount, [pad], master code * masterCount, cheat * cheatCount
+cheat := name 00h, '0'+codeCount, '1' (on) or '0', [pad], code * codeCount
+code  := address (4 bytes, little endian), value (2 bytes, little endian), 00h 00h
+```
+
+The padding (00h) only comes before codes, up to a multiple of 4 from the list
+start. The list ends where a game name starts with FFh (erased flash). No list
+is compressed.
+
+Names use word tokens:
+
+| Byte | V2 (GSPro's table) | V1 (1.99) |
+|---|---|---|
+| FFh | `Infinite ` | `INFINITE ` |
+| FEh | `Always ` | `HEALTH` |
+| FDh | `Player ` | `TEAM` |
+| FCh | `Unlimited ` | `HAVE ` |
+| FBh | `Activate ` | `UNLIMITED ` |
+| FAh | `Health` | `MAXIMUM ` |
+| F9h | `Energy` | `MISSILES` |
+| F8h | `Lives` | |
+| F7h | `Have ` | |
+| F6h | `Key` | |
+
+Other bytes outside printable ASCII (font symbols such as 9Ch and 9Eh) are
+shown as `{9C}`. A new or renamed name is encoded with the longest token at
+each position. 51 of about 25,000 names in the dumps are stored without tokens
+(mostly in 2.0); they keep their original bytes while unchanged.
+
+Some dumps (2.0 "special", the 2.1 `.rom` files) hold old list data after the
+counted games. It is kept as it is.
+
+## Projects
+
+- `src/SharkLink.Core`: the protocol and the formats.
+  - `LptUsbLink` is the serial link to the adapter (`X`/`B`/`W`/`R` commands).
+  - `GameSharkClient` holds the cartridge commands.
+  - `CheatList`, `NameCodec` and `GameSharkRom` handle the code list.
+- `src/SharkLink.App`: the WinForms app (`SharkLink.exe`).
+- `src/SharkLink.Cli`: the command-line tool (`sharklink.exe`), used for testing:
+
+```
+sharklink roundtrip <rom or folder>...            offline test: parse and rebuild byte for byte
+sharklink parse <rom.bin | codes.bin> <list.txt>
+sharklink check <in.txt> <out.txt>
+sharklink image <rom.bin> <list.txt> <out.bin>     ROM image with a new list (flash programmer)
+sharklink [--port COM6] info
+sharklink [--port COM6] download <codes.bin> [list.txt]
+sharklink [--port COM6] upload <list.txt | codes.bin>   (reads back and compares)
+sharklink [--port COM6] read <addr> <len> [file]         in a game
+sharklink [--port COM6] write <addr> <hex bytes>         in a game
+```
+
+## Build
+
+Requires the .NET 10 SDK.
+
+```
+dotnet build -c Release
+```
+
+## Notes
+
+- Close GSPro first. Only one program can open the adapter's COM port.
+- Code list transfers need the main menu and a Pro 3.1 or 3.2 release
+  (version 12Fh or newer).
+- Memory reads and writes need a running game; the game stops while a block
+  is transferred (about 4 KB per second).
+- Cancel stops between two commands, so the cartridge stays in step. A code
+  list transfer runs to its end once it has started (about 15 seconds).
+- After an error the app disconnects. Connect again to get back in step.
+- The protocol is described in `../PROTOCOL.md` ("Datel V3 commands").

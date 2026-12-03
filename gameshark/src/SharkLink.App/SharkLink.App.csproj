@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>SharkLink</AssemblyName>
+    <RootNamespace>SharkLink.App</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- the Theme.PaintEmblem badge at 16..256 px (made with SharkLink.exe -make-icon) -->
+    <ApplicationIcon Condition="Exists('SharkLink.ico')">SharkLink.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SharkLink.Core\SharkLink.Core.csproj" />
+    <EmbeddedResource Include="SharkLink.ico" LogicalName="SharkLink.ico" Condition="Exists('SharkLink.ico')" />
+  </ItemGroup>
+
+</Project>

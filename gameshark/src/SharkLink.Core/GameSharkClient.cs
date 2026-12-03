@@ -1,0 +1,327 @@
+using System.Text;
+
+namespace SharkLink;
+
+public enum CartMode
+{
+    Unknown,
+    Menu,
+    Game,
+}
+
+/// <summary>The cartridge's reply to command 66h (only answered in the main menu).</summary>
+public sealed record CartInfo(byte Console, byte Type, int Version, string Text)
+{
+    /// <summary>
+    /// Lowest version with the code list commands 7Ch / 7Dh. The cartridges send 2Ch (GameShark Pro 3.0),
+    /// 2Dh (Action Replay Pro France 3.0), 2Fh (GameShark Pro 3.1) and 31h (all Pro 3.2 releases), plus 100h.
+    /// The 3.0 menus have no 7Ch / 7Dh; the 2.41 / 2.42 / 2.8x menus do not answer the cable at all. All 3.1 and
+    /// 3.2 menus (GameShark, Action Replay UK / France / Japan, Game Buster) run the same 7Ch / 7Dh code.
+    /// GSPro itself asks for 131h.
+    /// </summary>
+    public const int MinCodeListVersion = 0x12F;
+
+    /// <summary>Which cartridges can send and receive their code list (for messages).</summary>
+    public const string CodeListCarts = "Pro 3.1 and 3.2 releases (GameShark Pro, Action Replay Pro, Pro Action Replay 3, Game Buster)";
+
+    public bool SupportsCodeList => Version >= MinCodeListVersion;
+
+    /// <summary>The release that reports this type and version (from the ROMs' menu programs), or null if unknown.</summary>
+    public string? ReleaseName
+    {
+        get
+        {
+            string? release = Version switch
+            {
+                0x12C or 0x12D => "3.0",
+                0x12F => "3.1",
+                0x131 => "3.2",
+                _ => null,
+            };
+            string? brand = Type switch
+            {
+                1 => "GameShark Pro",
+                2 => "Action Replay Pro (UK)",
+                3 => "Pro Action Replay 3 (Japan)",
+                4 => "Game Buster (Germany)",
+                5 => "Action Replay Pro (France)",
+                _ => null,
+            };
+            return release is null ? null : $"{brand ?? "Pro"} {release}";
+        }
+    }
+
+    /// <summary>Why code list transfers are refused for this cartridge.</summary>
+    public string CodeListRefusal =>
+        $"This cartridge ({ReleaseName ?? $"version {Version:X3}h"}) cannot send or receive its code list over the cable. " +
+        $"Code list download and upload work with the {CodeListCarts} only.";
+
+    public string ConsoleName => Console == (byte)'P' ? "PlayStation" : $"unknown console ({Console:X2}h)";
+
+    /// <summary>Cartridge types in GSPro's order (1 = the US GameShark, as a GameShark Pro 3.2 reports).</summary>
+    public string TypeName => Type switch
+    {
+        1 => "GameShark (US - Interact)",
+        2 => "Action Replay (UK - Datel)",
+        3 => "Action Replay (Japan - Karat)",
+        4 => "GameBuster (German - DataFlash)",
+        5 => "Action Replay (France)",
+        _ => $"unknown cartridge type {Type}",
+    };
+
+    public string Summary => Text.Length > 0 ? $"{TypeName}, {Text}" : $"{TypeName}, {ReleaseName ?? $"version {Version:X3}h"}";
+}
+
+/// <summary>
+/// GameShark / Action Replay (Datel V3, PlayStation) commands, as GSPro ("PSX Utilities" 1.05) uses them.
+/// Every command starts with the handshake 'G' -> 'g', 'T' -> 't', then one command byte.
+/// Multi-byte values go MSB first, every byte is an exchange (the reply is the cartridge's byte).
+/// See PROTOCOL.md ("Datel V3 commands").
+/// </summary>
+public sealed class GameSharkClient : IDisposable
+{
+    private const byte CmdReadMem = 0x01;      // in game: blocks of (addr32, len32) until (0, 0), then sum
+    private const byte CmdWriteMem = 0x02;     // in game: same, PC -> cartridge
+    private const byte CmdResume = 0x64;       // in game: leave the comms handler, the game continues
+    private const byte CmdMode = 0x65;         // reply 1 = main menu, 2 = in game (and the game continues)
+    private const byte CmdInfo = 0x66;         // menu: console, type, version, text
+    private const byte CmdUploadCodes = 0x7C;  // menu: len32, data, sum32 -> 1 = flash written
+    private const byte CmdDownloadCodes = 0x7D;// menu: -> len32, data, sum32
+
+    /// <summary>Largest code list GSPro sends ("of 86016 bytes"); 1F01F000h..1F033FFFh on a Pro 3.x.</summary>
+    public const int MaxCodeListSize = 86016;
+
+    /// <summary>Memory reads and writes go in blocks of this size; cancel is checked between blocks.</summary>
+    public const int MemoryBlock = 4096;
+
+    private readonly LptUsbLink _link;
+
+    public CartInfo? Info { get; private set; }
+    public CartMode Mode { get; private set; }
+    public string PortName => _link.PortName;
+
+    private GameSharkClient(LptUsbLink link) => _link = link;
+
+    /// <summary>Opens the adapter, gets in step with the cartridge and asks where it is (menu / game).</summary>
+    public static GameSharkClient Connect(string portName, CancellationToken ct = default)
+    {
+        var link = LptUsbLink.Open(portName);
+        var client = new GameSharkClient(link);
+        try
+        {
+            client.Synchronize(ct);
+            if (client.GetMode(ct) == CartMode.Menu) client.GetInfo(ct);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Gets in step with the cartridge, as GSPro's 0x40b13a(3): one nibble handshake on its own, then
+    /// byte 3 with a short timeout, until the reply is 'g' or 't'.
+    /// </summary>
+    public void Synchronize(CancellationToken ct = default)
+    {
+        // GSPro tries 60 times, then 100 times more with a pause; over USB each try costs a few ms per
+        // status read, so fewer tries give the same total wait (a few seconds without a console)
+        for (int i = 0; i < 80; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            _link.ExchangeNibble(3, tries: 20);
+            int r = _link.TryExchange(3, 5);
+            if (r is 'g' or 't') return;
+            if (i >= 40) Thread.Sleep(10);
+        }
+        throw new SharkException(
+            "No answer from the GameShark. Check that the console is on, the cable is plugged in, and the " +
+            "cartridge shows its main menu (or a game is running). Note: in the main menu only the Pro 3.0, " +
+            "3.1 and 3.2 releases answer the cable.");
+    }
+
+    /// <summary>
+    /// 'G' until 'g', then 'T' -> 't' (GSPro 0x40b061). In a game the first 'G' waits for the cartridge's poll.
+    /// The main menu only enters its command handler when it reads byte 3 (menu program 8009314Ch, Pro 3.2),
+    /// and goes back to its loop after every command, so outside a game each command starts by getting in step.
+    /// </summary>
+    private void Handshake()
+    {
+        for (int round = 0; round < 4; round++)
+        {
+            if (Mode != CartMode.Game || round > 0) Synchronize();
+            for (int i = 0; i < 25; i++)
+            {
+                if (_link.TryExchange((byte)'G', LptUsbLink.StepTimeoutMs) != 'g') continue;
+                if (_link.TryExchange((byte)'T', LptUsbLink.StepTimeoutMs) == 't') return;
+            }
+        }
+        throw new SharkException("The GameShark does not accept commands (no reply to the handshake). Connect again.");
+    }
+
+    private void Command(byte cmd)
+    {
+        Handshake();
+        _link.Exchange(cmd);
+    }
+
+    private byte Byte(byte send = 0) => _link.Exchange(send);
+
+    private uint Exchange32(uint v)
+    {
+        var r = _link.Exchange([(byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v]);
+        return (uint)(r[0] << 24 | r[1] << 16 | r[2] << 8 | r[3]);
+    }
+
+    /// <summary>65h: main menu or in a game. In a game the cartridge lets the game continue afterwards.</summary>
+    public CartMode GetMode(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdMode);
+        Mode = Byte() switch
+        {
+            1 => CartMode.Menu,
+            2 => CartMode.Game,
+            _ => CartMode.Unknown,
+        };
+        return Mode;
+    }
+
+    /// <summary>66h (main menu): console 'P', cartridge type, version, text.</summary>
+    public CartInfo GetInfo(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdInfo);
+        var head = _link.Exchange(new byte[4]);
+        var text = head[3] > 0 ? _link.Exchange(new byte[head[3]]) : [];
+        Info = new CartInfo(head[0], head[1], 0x100 + head[2], Encoding.Latin1.GetString(text).TrimEnd('\0').Trim());
+        return Info;
+    }
+
+    /// <summary>
+    /// 7Dh (main menu): the whole code list as stored in the flash (count32 + games + 00h), checked with
+    /// the cartridge's 32-bit sum. Erased flash (FFh) that some cartridges send after the list is left off. Not cancellable once started: a stopped transfer leaves the cartridge waiting.
+    /// </summary>
+    public byte[] DownloadCodes(IProgress<int>? progress = null, Action<int>? started = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        RequireCodeList();
+        Command(CmdDownloadCodes);
+        uint len = Exchange32(0);
+        if (len < 5 || len > 0x80000)
+            throw new SharkException($"The GameShark reported a code list of {len} bytes; that cannot be right. Connect again.");
+        started?.Invoke((int)len);
+        var data = _link.Receive((int)len, progress);
+        uint sum = Exchange32(0);
+        uint mine = Sum32(data);
+        if (sum != mine)
+            throw new SharkException($"Checksum error in the downloaded code list (cartridge {sum:X8}h, received {mine:X8}h). Check the cable and try again.");
+        return CheatList.TrimErasedFill(data);
+    }
+
+    /// <summary>
+    /// 7Ch (main menu): sends a code list; the cartridge checks the sum, writes its flash and replies 1.
+    /// </summary>
+    /// <param name="burning">called when all data is sent and the cartridge writes the flash</param>
+    public void UploadCodes(byte[] list, IProgress<int>? progress = null, Action? burning = null, CancellationToken ct = default)
+    {
+        if (list.Length > MaxCodeListSize)
+            throw new SharkException($"The code list is {list.Length:N0} bytes; the GameShark holds at most {MaxCodeListSize:N0}.");
+        ct.ThrowIfCancellationRequested();
+        RequireCodeList();
+        Command(CmdUploadCodes);
+        Exchange32((uint)list.Length);
+        _link.Send(list, progress);
+        Exchange32(Sum32(list));
+        burning?.Invoke();
+        int idle = _link.IdleTimeoutMs;
+        _link.IdleTimeoutMs = 120_000;            // erasing and writing the flash takes a while
+        try
+        {
+            var r = _link.ExchangeWait(0);
+            if (r != 1)
+                throw new SharkException($"The GameShark reports that writing the codes failed (reply {r:X2}h). Try again; the old list may be damaged.");
+        }
+        finally
+        {
+            _link.IdleTimeoutMs = idle;
+        }
+    }
+
+    /// <summary>Refuses code list commands on a cartridge that does not have them (once 66h has been asked).</summary>
+    private void RequireCodeList()
+    {
+        if (Info is { SupportsCodeList: false } info) throw new SharkException(info.CodeListRefusal);
+    }
+
+    /// <summary>
+    /// 01h (in a game): reads memory. The game is stopped during the transfer and continues afterwards.
+    /// Note: the cartridge answers reads of its own ROM (1F000000h..1F03FFFFh) and of 80000000h..8000FFFFh
+    /// with RAM from 80010000h; see <see cref="PsxMemory"/>.
+    /// </summary>
+    public byte[] ReadMemory(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+        ct.ThrowIfCancellationRequested();
+        var data = new byte[length];
+        Command(CmdReadMem);
+        byte sum = 0;
+        for (int pos = 0; pos < length && !ct.IsCancellationRequested; pos += MemoryBlock)
+        {
+            int n = Math.Min(MemoryBlock, length - pos);
+            Exchange32(address + (uint)pos);
+            Exchange32((uint)n);
+            int before = pos;
+            var part = _link.Receive(n, progress is null ? null : new Progress<int>(k => progress.Report(before + k)));
+            part.CopyTo(data, pos);
+            foreach (var b in part) sum += b;
+        }
+        Exchange32(0);                         // end of the block list
+        Exchange32(0);
+        var theirs = Byte(sum);
+        Resume();                              // the transfer is complete: let the game continue
+        if (theirs != sum)
+            throw new SharkException($"Checksum error while reading memory (cartridge {theirs:X2}h, received {sum:X2}h).");
+        ct.ThrowIfCancellationRequested();
+        return data;
+    }
+
+    /// <summary>02h (in a game): writes memory, checked with the cartridge's 8-bit sum.</summary>
+    public void WriteMemory(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (data.Length == 0) throw new ArgumentException("No data to write.", nameof(data));
+        ct.ThrowIfCancellationRequested();
+        Command(CmdWriteMem);
+        byte sum = 0;
+        for (int pos = 0; pos < data.Length && !ct.IsCancellationRequested; pos += MemoryBlock)
+        {
+            int n = Math.Min(MemoryBlock, data.Length - pos);
+            Exchange32(address + (uint)pos);
+            Exchange32((uint)n);
+            int before = pos;
+            _link.Send(data.AsSpan(pos, n), progress is null ? null : new Progress<int>(k => progress.Report(before + k)));
+            for (int i = pos; i < pos + n; i++) sum += data[i];
+        }
+        Exchange32(0);
+        Exchange32(0);
+        var theirs = Byte(sum);
+        Resume();                              // the transfer is complete: let the game continue
+        if (theirs != sum)
+            throw new SharkException($"Checksum error while writing memory (cartridge {theirs:X2}h, sent {sum:X2}h).");
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>64h: the game continues (after a memory read or write).</summary>
+    private void Resume() => Command(CmdResume);
+
+    public static uint Sum32(ReadOnlySpan<byte> data)
+    {
+        uint s = 0;
+        foreach (var b in data) s += b;
+        return s;
+    }
+
+    public void Dispose() => _link.Dispose();
+}
