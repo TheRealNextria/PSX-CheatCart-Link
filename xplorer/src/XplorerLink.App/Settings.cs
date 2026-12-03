@@ -26,6 +26,9 @@ internal static class Settings
     /// <summary>ROM backups made before every upload.</summary>
     public static string BackupDir => Path.Combine(Dir, "backups");
 
+    /// <summary>The log: status lines, errors and upload steps (see <see cref="AppLog"/>).</summary>
+    public static string LogFile => Path.Combine(Dir, "xplorerlink.log");
+
     public static string? LastPort
     {
         get

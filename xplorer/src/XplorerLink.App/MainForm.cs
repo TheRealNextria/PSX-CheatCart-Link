@@ -276,7 +276,11 @@ internal sealed class MainForm : Form
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
     }
 
-    public void SetStatus(string text) => _status.Text = text;
+    public void SetStatus(string text)
+    {
+        _status.Text = text;
+        if (!text.StartsWith("Auto refresh", StringComparison.Ordinal)) AppLog.Write(text);   // not every refresh
+    }
 
     private void FillPorts()
     {
@@ -550,6 +554,9 @@ internal sealed class MainForm : Form
 
             // 3. new image
             var image = CheatList.BuildRomImage(baseRom, upload, out int start, out int end);
+            AppLog.Write($"Upload: {c.Info?.Release}, {upload.Games.Count} games / {upload.CheatCount} cheats / " +
+                         $"{upload.CodeCount} codes, cheat area {start:X5}h..{end:X5}h, chip end {XplorerRom.ChipEnd(baseRom):X5}h, " +
+                         $"backup {Path.GetFileName(backup)}");
             if (image.AsSpan().SequenceEqual(baseRom))
                 return () => SetStatus("The cartridge already has this cheat list: nothing to upload.");
 
@@ -594,7 +601,16 @@ internal sealed class MainForm : Form
         await RunAsync("Step 3/3: reading the ROM back to check it", (c, p, ct) =>
         {
             var back = c.GetMem(XplorerClient.RomAddress, XplorerClient.RomLength, p, ct);
-            int wrong = Enumerable.Range(0, image.Length).Count(i => back[i] != image[i]);
+            // Only the flash chip counts. Above it the 512 KB read sees no flash: on a 2.008 cartridge
+            // the first byte of every 16 KB block from 60000h reads differently each time.
+            int chipEnd = Math.Min(XplorerRom.ChipEnd(image), Math.Min(image.Length, back.Length));
+            var bad = Enumerable.Range(0, chipEnd).Where(i => back[i] != image[i]).ToList();
+            int outside = Enumerable.Range(chipEnd, Math.Min(image.Length, back.Length) - chipEnd).Count(i => back[i] != image[i]);
+            int wrong = bad.Count;
+            string where = string.Join(", ", bad.Take(8).Select(i => $"{i:X5}h"));
+            AppLog.Write($"Upload check (chip 00000h..{chipEnd:X5}h): {wrong} wrong byte(s)" +
+                         (wrong > 0 ? $" at {string.Join(", ", bad.Take(32).Select(i => $"{i:X5}h={back[i]:X2}/{image[i]:X2}"))}" : "") +
+                         $"; {outside} different byte(s) above the chip (ignored)");
             if (wrong > 0)
                 File.WriteAllBytes(Path.Combine(Settings.BackupDir, $"rom_after_upload_{DateTime.Now:yyyyMMdd_HHmmss}.bin"), back);
             return () =>
@@ -613,7 +629,8 @@ internal sealed class MainForm : Form
                 {
                     SetStatus($"Upload FAILED: {wrong} bytes in the flash are wrong (reply {reply}).");
                     MessageBox.Show(this,
-                        $"The check found {wrong} wrong bytes in the flash (reply \"{reply}\").{nl}{nl}" +
+                        $"The check found {wrong} wrong bytes in the flash (reply \"{reply}\"), at {where}" +
+                        $"{(wrong > 8 ? ", ..." : "")}.{nl}{nl}Details are in {Settings.LogFile}.{nl}{nl}" +
                         $"Do NOT switch the PS1 off. Try Upload Cheats again; the backup of the old ROM is:{nl}{backup}",
                         "Upload Cheats", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
@@ -1048,6 +1065,7 @@ internal sealed class MainForm : Form
     private void ShowError(Exception e)
     {
         var msg = e is OperationCanceledException ? "Cancelled." : e.Message;
+        if (e is not OperationCanceledException) AppLog.Write($"ERROR {e.GetType().Name}: {e.Message}");
         SetStatus(msg);
         if (e is not OperationCanceledException)
             MessageBox.Show(this, msg, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
