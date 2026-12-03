@@ -1,0 +1,28 @@
+
+  X-Link for Windows Release Notes : 
+
+Disclaimer :
+  This software product is freeware, please feel free to freely distribute.
+  FCD do not accept any responsibility for improper use of this software and any damage
+  caused by that. X-Terminator, Xplorer and X-Link is not endorsed by Sony(tm), Interact Accesories, 
+  Karat or Datel Electronics(tm).
+
+From the author : 
+  Hello there, thank you for choosing XPlorer as your choice in cheat cartridges.
+we at FCD hope you will have much fun using this package in conjuction with the cartridge.
+future releases of X-Link will be available when they are finished (i assure you, im still
+working on it) and by no means is this a finished product, its an on going project...
+
+   The file ?????.FCD is (C) Future Console Design and may not be reproduced, modified, disassembled or 
+resold or redistributed in any form.
+
+   NOTE : it is not possible to upload different territory ROMS to your cartridge, you must upload an
+equal territory (eg, english, italian, japanese)
+
+  Some internet addresses.. PLEASE REGISTER TO XLINK!!!! - Send email to xlink@x-plorer.co.uk, stating your name,
+address and Email address...
+
+               HTTP : www.x-plorer.co.uk
+EMAIL X-LINK AUTHOR : Nev@x-plorer.co.uk
+CODES CONTRIBUTIONS : Codes@x-plorer.co.uk
+

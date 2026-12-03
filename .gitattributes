@@ -9,3 +9,5 @@
 *.BIN binary
 *.enc binary
 *.cfg binary
+*.mrf binary
+*.doc binary

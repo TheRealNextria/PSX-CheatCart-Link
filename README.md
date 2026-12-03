@@ -226,15 +226,23 @@ important.
 
 ### X-Link 95
 
-Patch your own `Xlink95.exe`:
+FCD's X-Link 95 (freeware) for the Xplorer, patched to use the adapter.
+
+1. Flash the firmware.
+2. Copy `legacy/xlink95-usb/` to a location of your choice.
+3. Switch on the PlayStation with the Xplorer and start `Xlink95 USB.exe`.
+   Leave the port at **378**.
+
+`Xlink95 USB.exe` is the original `Xlink95.exe` (release of July 1999) with one
+change: its `WINMM.dll` import is renamed to `XLUSB.dll`. To make it yourself
+from the original:
 
 ```
 python tools/patch_exe.py Xlink95.exe "Xlink95 USB.exe"
 ```
 
-and put `legacy/xlink95-usb/XLUSB.dll` and `LPTUSB.ini` next to it. Leave the
-port at **378**. Xplorer Link does everything X-Link 95 does, so this is only
-kept for reference.
+`XLinkWin.doc` is FCD's manual. Xplorer Link does everything X-Link 95 does,
+so this is mainly kept for reference.
 
 ## Building it yourself
 

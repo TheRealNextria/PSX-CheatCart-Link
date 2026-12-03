@@ -1,0 +1,270 @@
+{\rtf1\ansi\ansicpg1252\deff0\deflang2057{\fonttbl {\f0\fswiss\fcharset0 Arial;}{\f1\froman\fcharset0 Times New Roman;}{\f2\fnil\fcharset2 Symbol;}}
+{\colortbl ;\red255\green0\blue0;\red127\green0\blue0;\red0\green0\blue255;\red0\green0\blue127;\red0\green127\blue0;\red127\green0\blue127;}
+\uc1\pard\qr\ulnone\i\f0\fs18\'a91998 Future Console Design\ul\b\fs36\par
+\pard\qc\i0\fs48\par
+X-LinkWin\fs36  (PlayStation\'99)\par
+\par
+\cf1\fs24\par
+\cf2 Xplorer\'99 <> PC Communications suite.\par
+\cf0\par
+\par
+\pard\ulnone\fs20 Disclaimer:\par
+\b0\tab By running this software, you, the User, accepts that this software is Freeware (Public Domain) and as such FCD (Future Console Design) do not accept any responsibility for any damage caused by misuse, software failure or any other unfortunate event. Although this program is Freeware it is protected by International Copyright treaties and the software code / algorythms contained within this software may not be copied, reproduced or emulated in any way.\par
+\tab X-Link, Xplorer & X-Terminator or not SONY\'99 licenced products.\par
+\b\par
+Hardware Requirements:\par
+\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\b0 Sony\'99 PlayStation\'99 (Any territory).\par
+{\pntext\f2\'b7\tab}Xplorer\'99 Cheat cartridge.\par
+{\pntext\f2\'b7\tab}Xplorer\'99 Link Cable (or Printer Extension Cable 25w m/f 1-1).\par
+{\pntext\f2\'b7\tab}IBM Compatible PC, with at least 12MB of RAM, with a 486 or above, Windows 95 or greater.\line\par
+\pard\page\b\par
+Features:\b0\f1\par
+\f0\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Fast communications technology allows quick, error free transfer between the Playstation and PC without the need for extra hardware*. In tests, the speed of the Xplorer\'99 surpassed that of a leading competitor.\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Intelligent Game Training system, now training your favourite games has never been so much fun, X-Link comes equipped with an intuitive and visual based training system with a simple windows front-end\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Memory Editor. X-Link comes with a fully integrated and fully interactive real time memory editor, relying on the format of most traditional Hex/ASCII editors, the Xlink memory editor comes bundled with some new and innovative features. The ability to monitor memory contents in real-time has been implemented to you can watch game variables change in real-time as you play (with in game slowdown). Also manually `LOCK` variables using the memory editor cursor by simple setting cheats within the memory editor..\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Image grabber. The Xplorer\'99 is equipped with an image grabbing feature which allows the transfer of the PlayStation`s VRAM (Video RAM) to the PC, this enables you to grab and view PCX format grabs grabbed from any PlayStation\'99 game.\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Memory Card Manager. Use your PC to act as a Massive memory device, using an intuitive 3 window GUI, it is both easy and fast to copy files to and from a memory card and the PC.\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li283\qj Easy, fast, and convienent Cheats manager, which allows you to transfer your cartridges cheats library to a text file, which you can edit / copy and zip back up to your Xplorer\'99 in a flash!\par
+\pard\par
+* Xplorer Link cable is required.\par
+\b\par
+\par
+Getting Started:\par
+\par
+\b0\tab To start using X-Link, ensure that you have all the correct hardware set-up and that your Playstation is turned on and that the Xplorer\'99 is also on. Then simply select Xlink95 from your Start Menu\b\par
+\par
+\b0\tab If X-Link reports a comms failure on first start-up it is possible that your parrelel port is not correctly setup, Press OK to cancel the comms error, and then go into the preferences screen where you can reconfigure your IO port..\b\par
+\page\par
+The Main Menu:\b0\par
+\pard\fi720\par
+\pard Here are the menu options and their functions..\par
+\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1723 Trainer \par
+\pard\qj\tab\tab\tab This allows the `Training` of games, training is a technique of\par
+\tab\tab\tab analysing the game program to find cheat codes.. See the `\b Trainer\b0 ` section..\par
+\pard\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1723 Memory Editor\par
+\pard\li2160\qj This tool is aimed at the more experience users. It allows the viewing, monitoring, modifying and many other applications\par
+to be performed within the PlayStations memory. See the\par
+`\b Memory Editor\b0 ` Section for further information.\par
+\pard\qj\tab\tab\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1723 Screen Grab\par
+\pard\li2160\qj This allows `Grabbing` of the PlayStations screen (and the hidden stuff), by grabbing a screen you can save out the image as a PCX\par
+file onto your PC for viewing in most art packages (MS-Paint, Paint Shop Pro, Deluxe Paint, Adobe Photoshop\'99). See the `\b Screen Grabber\b0 ` section for further information.\par
+\pard\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1723 Memory Card Manager\par
+\pard\tab\tab\tab This section allows the management of Playstation\'99 memory card\par
+\tab\tab\tab saves. By using this it is possible to exchange saves to and from\par
+\tab\tab\tab the PC and Memory card. Further more this allows free distribution\par
+\tab\tab\tab to friends or Internet domains by simple file transfer. Also the PC\par
+\tab\tab\tab can be used as an infinitely large memory card (well, sort of).\par
+\tab\tab\tab See the `\b Memory Card Manager\b0 ` section for further information.\par
+\b\par
+\page\par
+Trainer:\par
+\par
+\pard\qj\tab\b0 If this is the first time you have used a game training, go and read the \b `Basics of Game Training`\b0  section first.\par
+\par
+\tab Upon starting the trainer, it is important that you have launched into the Playstation\'99 game, and that you are at the starting position of the game (this applies to most cases)..\par
+\par
+\tab You may notice a button titled "Begin" click on this to begin training. Once this has been done, X-Link will make an initial grab of the playstations memory, all further results will be based from this. Also the trainer may be started by a <V>alue search where it will first attempt a match on a value you enter into X-Link or <R>anged search, where you be promted for the highest and lowest no`s to search for\par
+\par
+\tab Once that has completed you will notice the the other buttons have become "enabled", this is the main trainer options menu, and every consecutive trainer step will be done using these buttons until the Restart buttons is pressed.\par
+\par
+\tab Here is an explanation of the menu..\par
+\par
+\tab\tab G = Greater than\'85\par
+\tab\tab\tab Matches all values greater than the previous grab.\par
+\par
+\tab\tab L = Less than\'85\par
+\tab\tab\tab Matches all values less than the previous grab.\par
+\par
+\tab\tab E = Equal to..\par
+\tab\tab\tab Matches all values Equal to the previous grab.\par
+\par
+\tab\tab N = Not Equal to..\par
+\tab\tab\tab Matches all values that are NOT equal to the previous grab.\par
+\par
+\tab\tab V = Value\'85\par
+\tab\tab\tab Enter a value, and X-Link will match all values which come\par
+\tab\tab\tab within a +/- 1 proximity of your value. The values are\par
+\tab\tab\tab taken from the previous grab. (Please note, Advanced users,\par
+\tab\tab\tab binary coded decimal values are also matched)\par
+\tab\tab R =Ranged\'85\par
+\tab\tab\tab The range search is exactly like the value search apart from, it allows \tab\tab\tab you to set a range for which to search.\par
+* Please note : all values matched are unsigned bytes, so negative numbers do not work. Signed values do work for the Value search, but the matched values will be printed as signed in the results window..\b\par
+\b0\par
+\tab Each time you make a `Train step` the trainer will reduce the number of possibilities for codes.. once this value is sufficiently low you will be presented with a list of values from which you can manually toggle on or off to test the effects in real-time. \par
+\par
+\tab Once the number of code possibilities are low enough and the list appears, use the cursor keys to move the on screen cursor to a cheat possibility of your choice. "double clicking" on the value will active the cheat code. Also note the code is selected by history, so it is possible to select a code value from several steps back.. this allows you to experiment with different values for your code.. Also the history is there to allow you to spot value patterns which may directly relate to what you are looking for.  \par
+\par
+\tab It is possible to activate upto 16 codes simultaneously from here, these codes are treated as temporary codes, and will be reset upon exit of X-Link.\par
+\par
+\tab To de-activate a single activated code, just place the cursor on any column of the\par
+already activated code line in the list, and press "double click" to toggle it off.\par
+\par
+\tab To View every code that you have activated, click on the "Show Active" button.\par
+From here you can save your active cheats....manually add a cheat and delete active cheats.\par
+\par
+\tab Once you have finished training, and you would like to train again for some different codes, click on the "restart button" to Reset the trainer.\par
+\par
+\tab Although you may switch between menu`s, your trainer status will remain the same, allowing you to resume it at a later stage (for instance, it is perfectly possible to half train a game, and leave to monitor some part of the PlayStations memory using the Memory Editor, and then simple return to the trainer to resume training).\par
+\par
+\tab Once you have gotten the hang of game training see the `\b Game training tips` \b0 section for tips\'85\par
+\pard\par
+\b\page\par
+Memory Editor:\par
+\pard\qj\tab\par
+\tab\b0 The memory editor was provided as a means for the more advanced users among us to find the more trickier codes, and sometimes hunt completely new ones.\par
+\tab\par
+\tab To navigate the cursor, all the usual editing keys apply (that is the Cursor keys, Page-Up, Page-Down & Home) Also you can enter a memory location (address) to jump to..\par
+\par
+\tab Editing comes in 2 modes, Hexadecimal and ASCII, Initially the memory editor starts off in hexadecimal editing, this is denoted by the  highlighted cursor in the view window,  To alternate between the 2 editing forms just use your mouse and select between the two..\par
+\par
+\tab To enter data, just simply type in whatever you want to enter and it will be entered into the PlayStations in real-time at the cursor position. \par
+\par
+\tab The memory accessing features of X-Link are reasonably well protected against illegal addressing, so it is impossible to crash the PlayStation\'99 by loading a block outside the PlayStation\'99 RAM area.\par
+\par
+\tab If you would like to Refresh the views (this was added in case you would like to manually monitor any changes to the region you are viewing) simply press any arrow key.\par
+\par
+\tab The Real-Time monitor option is one of the most useful features of the memory editor, especially to monitor the behaviour of certain game locations that you are thinking of using in a cheat. To enable Monitoring just check the monitor button, once that has been pressed, the memory editor will be constantly updating the views, so changes in the PlayStations memory can be seen in real-time.\par
+\par
+\tab Another useful option which was added to the memory editor is the ability to manually activate codes, visually, from within the memory editor. This technique is also known as locking, whereby you select a memory location, and selectively lock one (in the memory editor the is denoted by a red block surrounding that memory location) and its value can never change.\par
+\tab To toggle an address as a code, simple press SPACE or "double click" the desired location, and the memory location where the cursor is will activate as a code (or deactivate if already activated).\par
+\pard\b\page\par
+Screen Grabber:\par
+\pard\qj\tab\b0 The Screen grabber is a quite simple to use. What you must do is RESET your PlayStation\'99 before grabbing the screen. Once you have RESET your PlayStation\'99 (ensuring that you RESET on the screen you wish to grab), in the main menu enter the image viewer screen. You should now see the screen you are about to grab. On the PC in X-Link go into the Screen Grab section via the main menu, you will be prompted to enter a file name (enter something like Tekken.PCX (always .PCX at the end)).. Follow the on screen instructions, and the image will download onto your PC\'85\b\par
+\pard\par
+Memory Card Manager:\par
+\par
+\pard\qj\tab\b0 The memory card manager works in much the same way a normal PC based filing system works (like Windows File Manager or Windows Explorer).. Here you have 3 directory views.. the first 2 are the PlayStation\'99 memory card slots (they may report a Not present message if a card is not in that slot). The 3\super rd\nosupersub  window is the PC side, and behaves like the first 2 (like a pretend memory card) except the PC one is allowed as many slots as it can fit on (dynamic), so that`s why when you first try X-Link it appears as there are is only the one available slot.. well that one available slot is ALWAYS available, even if you add something to it, it will just move down.. to copy a slot between devices (PC or PlayStation\'99) you must first select the slot you wish to copy (use the mouse to move between windows) to select the slot simply click and the slot will then highlight to denote this. Now click the button denoted "copy". Xlink will then brin up a requester asking you where you wish to copy the file to. To Delete a slot, you move the cursor to the slot you wish to delete and press the delete button, before the slot is deleted you will be prompted to confirm your actions.  Also available in X-LinkWin is the icon editor where you can edit your psx save games and change it to your hearts content. Please note we are not responsible for any damages to save files when changing the icon.  In 98% of the cases this is just fine, but in some minor cases, the files are checksumed, it is worth making a backup of the file first before you change the icon.\b\par
+\pard\par
+\page Other Options:\b0\par
+\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent360{\pntxtb\'b7}}\fi-360\li1800\tx1800 Upgrade Rom\par
+\pard\li2160 This option allows you to upgrade your current Xplorer\'99 cartridge by\par
+Using a pre-supplied official FCD ROM image\'85 The X-Link package will come with the latest version of the ROM so you can upgrade your cartridge instantly to take advantage of all the latest \par
+state-of-the-art features and most up to date games cheats.\par
+ONLY use the ROMS (*.FCD files) supplied by FCD (\cf3\ul\f1 www.x-plorer.com\cf0\ulnone\f0 )  FCD accept no liability for cartridges damaged by misuse of this function.\par
+\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent360{\pntxtb\'b7}}\fi-360\li1800\tx1800 Cheats Manager\par
+\pard\li2160 This section allows you to transfer your cartridge cheats to and from your PC using a TEXT file (*.txt) as a medium. This allow fast and convenient editing (on the PC using a text editor) of your cheats and instant updating. Please, when you are uploading (sending) cheats to your cartridge, use the format that was supplied by X-Link (try downloading them first and see how X-Link formats the cheats), failure to do so, can corrupt your cheats (Not the cartridge), and may mean you having to go back and correct any mistakes (only the fatal ones) you have made.\par
+\pard\li1440\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent360{\pntxtb\'b7}}\fi-360\li1800\tx1800 Preferences\par
+\pard\b\page\par
+\pard\qj Basics of Game Training:\par
+\par
+\tab\b0 The art of training games is quite simple, so don`t worry, you don`t need a PHD or any other high flying qualification in computer sciences to do this one.\par
+\par
+\tab One of the main things to learn when training is to have FUN! , the training itself is very straightforward, let me explain..\par
+\par
+\tab The PC is a `DUMB` machine and couldn`t possibly find out, unassisted, the cheat code for infinite lives for instance. BUT with the help of the PC and by utilising what a PC is good at, it is possible to use the PC (with X-Link) to assist in finding these cheats..\par
+\par
+\tab First of all, when you are going to start training a game you MUST know what you are looking for.\par
+\par
+\tab Lets say, we have a game, and we would like to find out the Cheat Code for Infinite lives..\par
+\par
+\tab Well, what the training procedure does, is to find out by process of elimination where exactly the number of lives code exists in the PlayStation\'99 (after all it must exist somewhere because the PlayStation\'99 has to remember its value)\'85\par
+\par
+\tab To do this you must keep informing the PC of what is happening to your number of lives, so by process if elimination it will track the code down following the pattern you have given it.\par
+\par
+\tab For instance, you start up your game on level 1, you go to the X-Link Trainer and begin the trainer (this will grab an `Image` of the PlayStation\'99)..\par
+\par
+\tab Now, what you must do, is do something like lose a life, and then tell your PC that the value you are looking for has, gone lower (or LESS THAN).. the PC then goes off and finds out how many matches it can come up with where the Value has gone LESS since the last time it looked at the PlayStation\'99..\par
+\par
+\tab Now by continuing this and doing maybe different things (like playing for a while and informing the PC that your Value (lives) has remained the same (EQUAL) or like Gaining an extra life and telling the PC that your Value (lives) has gone Higher (GREATER THAN) \par
+\par
+\tab Eventually (and most of the time very quickly) you will be presented with a single code possibility, which means you have found the code you are looking for!, just activate this and your value (lives in this case) will never move!\par
+\par
+\tab Obviously this technique isnt purely restricted to lives, its restricted to your own imagination, many things like, Extra Characters, secret Areas, Anything, has and can be achieved using the X-Link trainer\'85\b\par
+\par
+\page\par
+Game training tips:\par
+\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj\b0 Using the Equals step is useful to eliminate a lot of the noise caused by complex internal mechanics found within most games. For instance, if you are looking for a lives cheat, just stand still out of harms way for a while and press Equals several times (perhaps jumping around to possibly eliminate some more dead end results)\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Use the code history, this can be useful to see change patterns in your search results.\b\par
+\pard\qj\b0\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Feel free to test cheats even if you have many possibilities, it is perfectly possible to come across the cheat you are looking for without the hassle of eliminating the possibilities down to a single code.\b\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj\b0 If for some reason you are finding it difficult to find certain cheats (especially the type where bars (energy) are included) do not use the Less Than/Greater than method to find them. Using the NOT EQUALS step may take more passes to get the code you are looking for but proves to be more reliable in the long run.\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Games that have for instance, many weapons, can be VERY easy to cheat, usually the programmer of that game, tends to like putting all the data (ie, the number of bullets in weapon 2, the number of rockets in weapon 3) in the same area, once you have found a single weapon, use the memory editor to monitor the memory region in real-time and see what happens when you fire other weapons, if you see other values decrementing, then toggle them on and see if they work..\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Don`t think you have conquered a game just because you have found a few cheats like unlimited lives or infinite energy, Video games nowadays are very complex and there is a whole world of tricks and cheats that can be found with the games. Cheats are not purely restricted to the game play domain (try looking for things like, low gravity, or super speed, USE your imagination!)\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Selection screens on most games can be used to gain access to hidden characters/cars/players (or whatever the game has), just use the trainer to find out the selection value, and the go in a manually set it to whatever you like in Memory Editor, this only works on certain games, and those that actually do have hidden selections!\par
+\pard\qj\par
+\pard {\pntext\f2\'b7\tab}{\*\pn\pnlvlblt\pnf2\pnindent283{\pntxtb\'b7}}\fi-283\li1003\qj Experienced Game Trainers can use the disassembly options and breakpoint features to track down certain parts of program code, even experimenting by disabling parts of the program in real-time (using NOP toggling), all sorts of advanced trickery and more powerful codes can be produced this way. Also note that if you do decide to knock out sections of codes using NOPs then use a value of 0 in your code. (0=NOP).\par
+\pard\qj\par
+\pard\page\par
+\b Credits:\par
+\par
+\tab\b0 X-Link Documentation\tab\tab :\tab Paul Herbert / David Neville\par
+\par
+\par
+\tab X-Link Software:\par
+\tab\tab Programming\tab\tab :\tab Paul Herbert\par
+\tab\tab\tab\tab\tab :\tab David Neville\par
+\tab\tab\tab\tab\tab :\tab Igor Ne(?)oya\par
+\tab\tab Communications\tab :\tab Wayne Beckett\par
+\tab\tab\tab\tab\tab :\tab Paul Herbert\par
+\tab\tab Testing\tab\tab\tab :\tab Paul Herbert\par
+\tab\tab\tab\tab\tab :\tab David Neville\par
+\par
+\tab PlayStation\'99 Xplorer\'99 Cheat Cartridge:\par
+\tab\tab Programming\tab\tab :\tab Wayne Beckett\par
+\tab\tab Hardware design\tab :\tab Wayne Beckett\par
+\tab\tab Image Viewing\tab\tab :\tab Paul Herbert\tab\par
+\tab\tab Memory Card IO\tab\tab :\tab Wayne Beckett\par
+\tab\tab\tab\tab\tab :\tab Paul Herbert\par
+\tab\tab CD Upgrade, Memcard\par
+\tab\tab Exchange, CD Player\tab :\tab Paul Herbert\par
+\par
+\tab\tab Japanese translation\tab :\tab Yasou Takasaki\par
+\tab\tab German translation\tab :\tab Thomas Friedman\par
+\par
+\b\page\par
+Contact us:\par
+\pard\li720\b0\par
+For any Xplorer\'99 related query, or information on further console peripherals contact us at\'85\par
+\pard\par
+\cf4\fs24\tab Future Console Design,\par
+\tab 46-48 Silver Street,\par
+\tab Doncaster,\par
+\tab DN1 1HT,\par
+\tab United Kingdom.\par
+\par
+\cf0\fs20\par
+\tab or E-Mail us at this address\'85\par
+\par
+\cf5\fs24\tab\tab support@X-Plorer.co.uk\par
+\cf0\fs20\par
+\tab or visit our Website at\'85\par
+\par
+\tab\tab\cf5\fs24 www.x-plorer.co.uk\par
+\par
+\cf0\fs20\tab Don`t forget to pick up the LATEST ROM upgrade from our Web-Site.\par
+\par
+\tab Alternatively, Phone our Xplorer cheats Hot-Line on\'85\par
+\par
+\cf6\fs24\tab\tab United Kingdom\tab\tab :  +44 (0)1302 325860 (Multi Line)\par
+\cf0\b\fs20\par
+Contribute:\par
+\tab\b0 Don`t forget, all the cheats you find will be gladly accepted by us on our Home-Page, so don`t forget to drop by, and who knows, their might be a prize in it for you!\par
+\tab All your entries will be credited to you and more than likely will be shipped with the latest versions of the cartridge, please ensure these codes DO WORK, as we may not be able to test every one (maybe!), and also if there are some proviso`s to certain codes that we need to know about (like conditions of running them).. Also we DO support games from all territories (NTSC, Japanese, US, etc).\par
+\par
+\tab\par
+\pard\fi720\par
+\pard\par
+\par
+\tab\tab\par
+}
+ 
