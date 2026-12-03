@@ -56,7 +56,7 @@ internal sealed class MainForm : Form
 
     // control
     private readonly FireButton _stateButton = new() { Text = "Get State" };
-    private readonly FireButton _grabButton = new() { Text = "Grab BMP", Enabled = false };
+    private readonly FireButton _grabButton = new() { Text = "Grab" };
     private readonly FireButton _editCheatsButton = new() { Text = "Edit Cheats" };
     private readonly FireButton _uploadButton = new() { Text = "Upload Cheats" };
     private readonly FireButton _downloadButton = new() { Text = "Download Cheats" };
@@ -70,6 +70,7 @@ internal sealed class MainForm : Form
     private XplorerClient? _client;
     private CancellationTokenSource? _cts;
     private MemoryForm? _memForm;
+    private GrabForm? _grabForm;
     private WatchForm? _watchForm;
     private bool _busy;
     private Task? _quietTask;     // a background read/write (Auto refresh, Live, locks) in progress
@@ -167,8 +168,9 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(_header);
 
-        foreach (var b in new Control[] { _prefsButton, _grabButton })
-            _tips.SetToolTip(b, Later);
+        _tips.SetToolTip(_prefsButton, Later);
+        _tips.SetToolTip(_grabButton, "Screen grab and Freeze Frame: read the PS1 video memory, step the game frame by frame, save as PNG or BMP");
+        _grabButton.Click += (_, _) => ShowGrab();
         _tips.SetToolTip(_downloadButton, "Download the cheat list from the Xplorer (read only). Save it as an X-Link cheat file or as a ROM backup.");
         _tips.SetToolTip(_editCheatsButton, "View and edit the cheat list (kept on this PC, also works offline)");
         _tips.SetToolTip(_pauseBox, "Freeze / unfreeze the game");
@@ -302,6 +304,7 @@ internal sealed class MainForm : Form
         foreach (var b in new Control[] { _infoButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
             b.Enabled = !_busy && connected;
         _memButton.Enabled = true;               // the window itself also works offline
+        _grabButton.Enabled = true;              // shows the last grab offline
         _trainerButton.Enabled = true;            // the list can be edited offline
         _beginButton.Enabled = !_busy && connected;
         _sizeBox.Enabled = !_busy;
@@ -314,6 +317,20 @@ internal sealed class MainForm : Form
         _cancelButton.Enabled = _busy;
         UseWaitCursor = _busy;
         BusyChanged?.Invoke();
+    }
+
+    /// <summary>The release text of the connected cartridge ("release 2.008"), or null.</summary>
+    public string? CartRelease => _client?.Info?.Release;
+
+    /// <summary>Pause PSX is ticked: the game is frozen.</summary>
+    public bool Paused => _pauseBox.Checked;
+
+    /// <summary>Shows a freeze done elsewhere (Grab's Step frame) on Pause PSX, without sending it again.</summary>
+    public void SetPaused(bool paused)
+    {
+        _settingPause = true;
+        _pauseBox.Checked = paused;
+        _settingPause = false;
     }
 
     private void SetDisconnected(string label)
@@ -454,6 +471,17 @@ internal sealed class MainForm : Form
         }
         _memForm = new MemoryForm(this);
         _memForm.Show(this);
+    }
+
+    private void ShowGrab()
+    {
+        if (_grabForm is { IsDisposed: false })
+        {
+            _grabForm.Activate();
+            return;
+        }
+        _grabForm = new GrabForm(this);
+        _grabForm.Show(this);
     }
 
     /// <summary>Download Cheats: read the cheat ROM, decode the cheat list and show it.</summary>

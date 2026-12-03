@@ -62,6 +62,13 @@ public sealed class XplorerClient : IDisposable
     private const ushort CmdGetState = 0x5757;
     private const ushort CmdBurn = 0x5755;
     private const ushort CmdSetMem = 0x5753;
+    private const ushort CmdGetVram = 0x5713;
+    private const ushort CmdVideoWord = 0x5714;
+    private const ushort CmdGrabPcx = 0x5750;
+
+    /// <summary>PS1 video memory: 1024 x 512 pixels of 16 bit.</summary>
+    public const int VramWidth = 1024, VramHeight = 512;
+    private const int VramTile = 32;                 // 5713h returns 32 x 32 pixels (800h bytes)
 
     /// <summary>RAM buffer X-Link uses for 5755h (from X-Link's upload log).</summary>
     public const uint BurnBuffer = 0x80080000;
@@ -309,6 +316,124 @@ public sealed class XplorerClient : IDisposable
         finally
         {
             _link.IdleTimeoutMs = idle;
+        }
+    }
+
+    /// <summary>
+    /// 5714h: the cartridge sends a 16-bit value (MSB first) and then takes a new one. Meaning unknown;
+    /// X-Link 95 sets it to 0 before a video grab and puts the old value back afterwards.
+    /// </summary>
+    public ushort ExchangeVideoWord(ushort value)
+    {
+        Command(CmdVideoWord);
+        int hi = ReceiveByte(CancellationToken.None);
+        int lo = ReceiveByte(CancellationToken.None);
+        _link.Send((byte)(value >> 8));
+        _link.Send((byte)value);
+        _link.Flush();
+        return (ushort)(hi << 8 | lo);
+    }
+
+    /// <summary>5713h GetVram: Tx(5713h, X32, Y32), Rx 32 x 32 pixels (800h bytes, rows of 64 bytes), no checksum.</summary>
+    public byte[] GetVramTile(int x, int y, Action<string>? log = null)
+    {
+        Command(CmdGetVram);
+        _link.Send32((uint)x);
+        _link.Send32((uint)y);
+        const int size = VramTile * VramTile * 2;
+        if (log is null) return _link.Receive(size, _newer);
+        // diagnostic: in parts, so the log shows how far the transfer got
+        var tile = new byte[size];
+        for (int pos = 0; pos < size; pos += 128)
+        {
+            try
+            {
+                _link.Receive(128, _newer).CopyTo(tile, pos);
+            }
+            catch (XplorerException)
+            {
+                log($"Grab: tile {x},{y}: stopped after {pos} of {size} bytes");
+                throw;
+            }
+            if (pos == 0 || pos + 128 == size) log($"Grab: tile {x},{y}: {pos + 128} bytes, first {tile[0]:X2} {tile[1]:X2}");
+        }
+        return tile;
+    }
+
+    /// <summary>
+    /// The whole video memory (1024 x 512 x 16 bit, little endian, 2048 bytes per row), tile by tile as
+    /// X-Link 95 grabs it (5714h set to 0 around it). The game should be frozen first. Cancel is
+    /// checked between tiles.
+    /// </summary>
+    public byte[] GetVram(IProgress<int>? progress = null, CancellationToken ct = default, Action<string>? log = null)
+    {
+        const int rowBytes = VramWidth * 2, tileRow = VramTile * 2;
+        var vram = new byte[rowBytes * VramHeight];
+        ct.ThrowIfCancellationRequested();
+        log?.Invoke("Grab: 5714h ...");
+        ushort old = ExchangeVideoWord(0);
+        log?.Invoke($"Grab: 5714h old value {old:X4}h");
+        try
+        {
+            int done = 0;
+            for (int ty = 0; ty < VramHeight / VramTile; ty++)
+                for (int tx = 0; tx < VramWidth / VramTile; tx++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (tx == 0) log?.Invoke($"Grab: tile row {ty} (y {ty * VramTile})");
+                    var tile = GetVramTile(tx * VramTile, ty * VramTile, done == 0 ? log : null);
+                    for (int r = 0; r < VramTile; r++)
+                        Buffer.BlockCopy(tile, r * tileRow, vram, (ty * VramTile + r) * rowBytes + tx * tileRow, tileRow);
+                    done += tile.Length;
+                    progress?.Report(done);
+                }
+        }
+        finally
+        {
+            ExchangeVideoWord(old);
+        }
+        return vram;
+    }
+
+    /// <summary>
+    /// 5750h, the screen grab of the DOS X-Link 1.091 ("OldMenu" command in psx-spx; Xplorer menu only).
+    /// The cartridge encodes the screen as a PCX file itself and sends it in packets:
+    /// FFh EEh 'W' Len32 (MSB first) Data[Len], repeated, and FFh EEh 'C' x at the end.
+    /// DOS X-Link writes the data bytes to the .PCX file unchanged. Tested on 2.19 PRO: the whole video memory
+    /// (1024 x 512, 24 bit in 3 planes) in 1537 packets: the 128-byte header, then one per row and plane.
+    /// Progress reports the number of packets received.
+    /// </summary>
+    public byte[] GrabPcx(IProgress<int>? progress = null, Action<string>? log = null)
+    {
+        var none = CancellationToken.None;
+        Command(CmdGrabPcx);
+        _link.Flush();
+        var file = new MemoryStream();
+        for (int packet = 0; ; packet++)
+        {
+            byte a = ReceiveByte(none), b = ReceiveByte(none), kind = ReceiveByte(none);
+            if (a != 0xFF || b != 0xEE)
+                throw new XplorerException($"Screen grab: unexpected packet start {a:X2} {b:X2} {kind:X2} after {file.Length} bytes.");
+            if (kind == (byte)'C')
+            {
+                byte end = ReceiveByte(none);
+                log?.Invoke($"Grab 5750h: end marker 'C' {end:X2}h after {packet} packets, {file.Length} bytes");
+                return file.ToArray();
+            }
+            if (kind != (byte)'W')
+                throw new XplorerException($"Screen grab: unknown packet type {kind:X2}h after {file.Length} bytes.");
+            var len = _link.Receive(4, _newer);
+            int n = (len[0] << 24) | (len[1] << 16) | (len[2] << 8) | len[3];
+            if (n < 0 || n > 4 * 1024 * 1024)
+                throw new XplorerException($"Screen grab: packet length {n} is not plausible.");
+            if (packet == 0) log?.Invoke($"Grab 5750h: first packet {n} bytes");
+            for (int pos = 0; pos < n;)
+            {
+                int k = Math.Min(LptUsbLink.MaxBlock, n - pos);
+                file.Write(_link.Receive(k, _newer));
+                pos += k;
+            }
+            progress?.Report(packet + 1);
         }
     }
 

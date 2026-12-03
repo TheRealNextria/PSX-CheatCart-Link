@@ -3,7 +3,7 @@ namespace XplorerLink.App;
 /// <summary>Tiny settings store: %APPDATA%\XplorerLink\lastport.txt</summary>
 internal static class Settings
 {
-    private static readonly string Dir =
+    public static readonly string Dir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "XplorerLink");
 
     private static string PortFile => Path.Combine(Dir, "lastport.txt");
