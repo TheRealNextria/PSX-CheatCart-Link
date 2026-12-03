@@ -1,7 +1,7 @@
 """
-gen_sites_h.py - creates shim/gs_sites.h from the disassembly of GSPro.
+gen_sites_h.py - creates legacy/shim/gs_sites.h from the disassembly of GSPro.
 
-Usage:  python gen_sites_h.py gspro.asm > ../../shim/gs_sites.h
+Usage:  python gen_sites_h.py gspro.asm > ../../legacy/shim/gs_sites.h
 
 The cartridge upgrade (0x40e000-0x40ffff) is deliberately skipped: that code
 waits for the user (restart the PlayStation) and must keep working exactly

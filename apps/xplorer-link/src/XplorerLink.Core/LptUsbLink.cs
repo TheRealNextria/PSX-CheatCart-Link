@@ -4,7 +4,7 @@ using System.Text;
 namespace XplorerLink;
 
 /// <summary>
-/// Serial connection to the LPTUSB adapter (Pro Micro firmware in ../firmware).
+/// Serial connection to the LPTUSB adapter (Pro Micro firmware in firmware/ at the repository root).
 /// Wraps the firmware's Xplorer commands:
 ///   'x' b tmo            send one byte to the cartridge (no reply)
 ///   'y' lo hi flags tmo  receive n bytes (+ 1 status byte)

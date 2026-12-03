@@ -136,7 +136,7 @@ These 7 call sites form one group; the DLL fetches the rest of the row as a
 block each time.
 
 **All send sites** are found automatically with
-`tools/analyse/gen_sites_h.py` → `shim/gs_sites.h` (52 sites + 9 callers of the
+`tools/analyse/gen_sites_h.py` → `legacy/shim/gs_sites.h` (52 sites + 9 callers of the
 32-bit send function `0x40b2fc`). The cartridge upgrade (`0x40e000`–`0x40ffff`)
 is deliberately skipped; the DLL also checks a few stack frames up for that.
 
@@ -162,7 +162,7 @@ cartridge sends at the same time. 32-bit values go MSB first (`0x40b542`).
 | `64h` | game | leave the comms handler; the game continues (GSPro sends it after `01h` / `02h`) |
 
 GSPro refuses `7Ch` / `7Dh` when `66h` reports a version below 131h. The code
-list is at most 86016 bytes; its format is in `gameshark/README.md`.
+list is at most 86016 bytes; its format is in `apps/shark-link/README.md`.
 
 `66h` sends 2Ch (GameShark Pro 3.0), 2Dh (Action Replay Pro France 3.0), 2Fh
 (GameShark Pro 3.1) or 31h (every 3.2 release) as the version byte, and the
@@ -180,7 +180,7 @@ and of the kernel RAM (80000000h..8000FFFFh) with RAM from 80010000h (in-game
 handler at 1F0070A0h in the Pro 3.2 ROM). The main menu has no memory read, so
 the ROM cannot be read over the cable.
 
-Shark Link (`gameshark/`) uses the firmware commands as follows: `'X'` per byte
+Shark Link (`apps/shark-link/`) uses the firmware commands as follows: `'X'` per byte
 with a 250 ms step timeout, sent in batches of 512 without waiting for each
 reply (an abort byte 1Bh cannot pass commands that wait in the firmware's
 buffer, so a timeout per step is needed), `'B'` for the data of `7Dh` and `01h`,

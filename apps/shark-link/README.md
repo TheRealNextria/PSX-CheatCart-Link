@@ -2,9 +2,9 @@
 
 A modern Windows replacement for Datel's GSPro ("PSX Utilities"), for the
 PlayStation GameShark / Action Replay (Datel V3 boards). It talks to the
-cartridge through the LPTUSB adapter (firmware `LPTUSB7`, see `../firmware`).
+cartridge through the LPTUSB adapter (firmware `LPTUSB7`, see `../../firmware`).
 It needs no patched exe, no DLL shim and no registry settings. Layout and
-workflow follow Xplorer Link (`../xplorer`).
+workflow follow Xplorer Link (`../xplorer-link`).
 
 Status: all 18 GameShark ROM dumps and a real cartridge download parse and
 rebuild byte for byte offline. Tested on hardware with a GameShark Pro 3.2:
@@ -165,4 +165,4 @@ dotnet build -c Release
 - Cancel stops between two commands, so the cartridge stays in step. A code
   list transfer runs to its end once it has started (about 15 seconds).
 - After an error the app disconnects. Connect again to get back in step.
-- The protocol is described in `../PROTOCOL.md` ("Datel V3 commands").
+- The protocol is described in `../../PROTOCOL.md` ("Datel V3 commands").

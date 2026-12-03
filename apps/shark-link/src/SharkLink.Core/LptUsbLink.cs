@@ -4,7 +4,7 @@ using System.Text;
 namespace SharkLink;
 
 /// <summary>
-/// Serial connection to the LPTUSB adapter (Pro Micro firmware in ../../firmware), Datel V3 side.
+/// Serial connection to the LPTUSB adapter (Pro Micro firmware in firmware/ at the repository root), Datel V3 side.
 /// Wraps the firmware commands that GSPro's LPTUSB.dll uses:
 ///   'X' b tmo     exchange one byte (two nibble handshakes)      -> reply, ok
 ///   'B' lo hi     send 0 n times and collect the replies           -> n bytes + status (1 = ok)
