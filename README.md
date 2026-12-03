@@ -20,7 +20,7 @@ FCD's X-Link 95. See [Xplorer Link](#xplorer-link-xplorer--xploder).
 
 ## Downloads
 
-The [releases](https://github.com/TheRealNextria/gspro-lptusb/releases) page
+The [releases](https://github.com/TheRealNextria/psx-cheatcart-link/releases) page
 has everything ready to use:
 
 | File | What |
