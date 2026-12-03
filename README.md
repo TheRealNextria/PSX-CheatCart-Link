@@ -1,4 +1,4 @@
-# PSX Cheatcart Link: PS1 cheat cartridges over USB on Windows 11
+# PSX CheatCart Link: PS1 cheat cartridges over USB on Windows 11
 
 PlayStation cheat cartridges such as the **GameShark / Action Replay** (Datel)
 and the **Xplorer / Xploder** (FCD / Blaze) connect to a PC through the
@@ -22,7 +22,7 @@ and FCD X-Link 95 also run on it through a DLL shim; see [Legacy](#legacy-gspro-
 
 ## Downloads
 
-The [releases](https://github.com/TheRealNextria/psx-cheatcart-link/releases)
+The [releases](https://github.com/TheRealNextria/PSX-CheatCart-Link/releases)
 page has everything ready to use:
 
 | File | What |
