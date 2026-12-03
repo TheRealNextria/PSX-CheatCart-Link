@@ -143,6 +143,51 @@ is deliberately skipped; the DLL also checks a few stack frames up for that.
 Measured: ~258 µs per byte in both directions (4096 bytes in 1055 ms; a VRAM row
 of 2048 bytes in 528 ms).
 
+## Datel V3 commands
+
+Found in GSPro (`GSPro USB.exe`) and checked against the cartridge's own code
+(GameShark Pro 3.2 ROM). Every command starts with the handshake of
+`0x40b061`: send `'G'` until the reply is `'g'`, then `'T'`, reply `'t'`. Then
+one command byte. Every byte is an exchange: the reply to a byte is the byte the
+cartridge sends at the same time. 32-bit values go MSB first (`0x40b542`).
+
+| Cmd | Where | What |
+|---|---|---|
+| `65h` | both | `0` -> `1` = main menu, `2` = in a game (in a game the game then continues) |
+| `66h` | menu | `0` x 4 -> console (`'P'`), cartridge type (1 = GameShark US), version (GSPro adds 100h), text length; then the text |
+| `7Dh` | menu | download the code list: len32, len data bytes (PC sends 0), sum32 (sum of the bytes) |
+| `7Ch` | menu | upload the code list: PC sends len32, the data, sum32; then `0` -> `1` once the flash is written |
+| `01h` | game | read memory: blocks of (addr32, len32, len bytes) until (0, 0); then the 8-bit sum is exchanged (PC sends its sum, the reply is the cartridge's) |
+| `02h` | game | write memory: the same, PC -> cartridge |
+| `64h` | game | leave the comms handler; the game continues (GSPro sends it after `01h` / `02h`) |
+
+GSPro refuses `7Ch` / `7Dh` when `66h` reports a version below 131h. The code
+list is at most 86016 bytes; its format is in `gameshark/README.md`.
+
+`66h` sends 2Ch (GameShark Pro 3.0), 2Dh (Action Replay Pro France 3.0), 2Fh
+(GameShark Pro 3.1) or 31h (every 3.2 release) as the version byte, and the
+type 1 (GameShark), 2 (Action Replay UK), 3 (Pro Action Replay 3 Japan),
+4 (Game Buster Germany) or 5 (Action Replay France). All 3.1 and 3.2 menu
+programs handle `7Ch` / `7Dh` with the same code; the GameShark Pro 3.0 menu
+only has `65h`, `66h`, `67h` and `72h`, the Action Replay Pro France 3.0 menu
+stops at `7Bh`, and the 2.41 / 2.42 / 2.8x menus have no `'G'` handshake. Shark Link therefore allows code list transfers
+from version 12Fh. Releases 1.99 to 2.4 use an older link (the PC puts `'I'` or
+`'i'` on the port, the cartridge exchanges `'D'`, then `'O'` and wants `'N'`,
+then gets a command 1..9 by exchanging AAh); Shark Link does not support it.
+
+In a game the cartridge answers reads of its own ROM (1F000000h..1F03FFFFh)
+and of the kernel RAM (80000000h..8000FFFFh) with RAM from 80010000h (in-game
+handler at 1F0070A0h in the Pro 3.2 ROM). The main menu has no memory read, so
+the ROM cannot be read over the cable.
+
+Shark Link (`gameshark/`) uses the firmware commands as follows: `'X'` per byte
+with a 250 ms step timeout, sent in batches of 512 without waiting for each
+reply (an abort byte 1Bh cannot pass commands that wait in the firmware's
+buffer, so a timeout per step is needed), `'B'` for the data of `7Dh` and `01h`,
+and one `'X'` without timeout (abortable) for the reply after the flash write.
+Getting in step (`0x40b13a`): one nibble handshake through the registers, then
+byte 3 with a 5 ms timeout, until the reply is `'g'` or `'t'`.
+
 ## Tests
 
 `tests/sim_firmware.cpp` compiles the firmware on the PC with an emulated
