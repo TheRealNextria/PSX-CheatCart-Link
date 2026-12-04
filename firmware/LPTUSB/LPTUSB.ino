@@ -242,19 +242,28 @@ static inline uint8_t levelSlow(int8_t pin, uint8_t ncLevel) {
   return pin == NC ? ncLevel : (digitalRead(pin) ? 1 : 0);
 }
 
+// Only the pins whose level changes are written, still one after the other in
+// the order D0..D7, so the flag on D4 still comes after the nibble. The pins
+// always hold dataLatch while data is an output, so the other pins already
+// have the right level. A received byte (PC sends nibble 0) then costs one
+// pin write per step (D4 on, D4 off) instead of eight.
 static void writeDataSlow(uint8_t v) {
+  uint8_t diff = dataLatch ^ v;
   dataLatch = v;
   if (dataIsInput) return;
   for (uint8_t i = 0; i < 8; i++)
-    if (PIN_DATA[i] != NC) digitalWrite(PIN_DATA[i], (v >> i) & 1);
+    if (((diff >> i) & 1) && PIN_DATA[i] != NC) digitalWrite(PIN_DATA[i], (v >> i) & 1);
 }
 
 static bool waitError(uint8_t want, uint8_t tmo) {
   uint32_t t = millis();
+  uint8_t poll = 0;
   while (levelSlow(PIN_ERROR, NC_LEVEL_ERROR) != want) {
     if (tmo) {
       if (millis() - t >= tmo) return false;
-    } else if (Serial.available() && Serial.peek() == 0x1B) {
+    } else if (++poll == 0 && Serial.available() && Serial.peek() == 0x1B) {
+      // the USB check is slow; doing it only every 256 polls lets the loop
+      // see ERROR change sooner (an abort still lands within a millisecond)
       Serial.read();
       aborted = true;
       return false;
