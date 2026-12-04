@@ -148,8 +148,8 @@ internal sealed class SetValueDialog : FireDialog
 /// <summary>Turns a found address into a cheat in the cheat list.</summary>
 internal sealed class AddCheatDialog : FireDialog
 {
-    private readonly ComboBox _game = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat };
-    private readonly TextBox _name = new() { Text = "Infinite " };
+    private readonly ComboBox _game = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, MaxLength = NameCodec.MaxLength };
+    private readonly TextBox _name = new() { Text = "Infinite ", MaxLength = NameCodec.MaxLength };
     private readonly TextBox _value = new();
     private readonly Label _codes = new() { AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Accent, Font = new Font("Consolas", 10f) };
 
@@ -186,6 +186,7 @@ internal sealed class AddCheatDialog : FireDialog
             if (GameName.Contains('"')) return "The game name cannot contain a quote.";
             if (CheatName.Length == 0) return "Enter a cheat name.";
             if (!NameCodec.IsValid(CheatName, ListFormat.V2, out var bad) || !NameCodec.IsValid(GameName, ListFormat.V2, out bad)) return bad;
+            if (!NameCodec.FitsLength(GameName, ListFormat.V2, out bad) || !NameCodec.FitsLength(CheatName, ListFormat.V2, out bad)) return bad;
             if (!TryNumber(_value.Text, out var v) || v > MaxFor(size)) return $"Enter a value from 0 to {MaxFor(size)}.";
             Codes = MemorySearch.CodesFor(address, v, size);
             return null;

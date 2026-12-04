@@ -33,6 +33,7 @@ internal sealed class CheatForm : Form
     {
         BackColor = Theme.Field, ForeColor = Theme.Accent, BorderStyle = BorderStyle.FixedSingle,
         Font = new Font("Segoe UI", 10f),
+        MaxLength = NameCodec.MaxLength,   // the GameShark shows at most 30 characters
     };
     private readonly CheckBox _onBox = new()
     {
@@ -371,6 +372,7 @@ internal sealed class CheatForm : Form
         if (name.Trim().Length == 0) return Fail("The name cannot be empty.");
         if (name.Contains('"')) return Fail("The name cannot contain a quote (\").");
         if (!NameCodec.IsValid(name.Trim(), ListFormat.V2, out var nameError)) return Fail(nameError!);
+        if (!NameCodec.FitsLength(name.Trim(), ListFormat.V2, out nameError)) return Fail(nameError!);
 
         switch (node?.Tag)
         {

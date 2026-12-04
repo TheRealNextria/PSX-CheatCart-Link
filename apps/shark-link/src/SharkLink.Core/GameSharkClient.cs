@@ -146,6 +146,38 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>
+    /// After a successful upload the cartridge restarts the console (menu program 800923BCh jumps to the BIOS
+    /// at BFC00000h), so it does not answer until its main menu is back. Waits for that, up to
+    /// <paramref name="timeout"/>, then reads mode and info again.
+    /// </summary>
+    public void WaitForMenu(TimeSpan timeout, CancellationToken ct = default)
+    {
+        var until = DateTime.UtcNow + timeout;
+        Thread.Sleep(2000);                    // let the restart begin, so the old menu does not answer
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                Synchronize(ct);
+                if (GetMode(ct) == CartMode.Menu)
+                {
+                    GetInfo(ct);
+                    return;
+                }
+            }
+            catch (SharkException)
+            {
+                // still starting up
+            }
+            if (DateTime.UtcNow >= until)
+                throw new SharkException("The GameShark did not come back to its main menu after writing the codes. " +
+                                         "If the console shows the intro, go on to the main menu and use Download Codes to check the list.");
+            Thread.Sleep(500);
+        }
+    }
+
+    /// <summary>
     /// 'G' until 'g', then 'T' -> 't' (GSPro 0x40b061). In a game the first 'G' waits for the cartridge's poll.
     /// The cartridge only enters its command handler when it reads byte 3 (menu program 8009314Ch, Pro 3.2),
     /// and goes back to its loop (menu) or to the game after every command, so each command starts by getting
@@ -249,9 +281,13 @@ public sealed class GameSharkClient : IDisposable
         _link.IdleTimeoutMs = 120_000;            // erasing and writing the flash takes a while
         try
         {
+            // menu program 80093004h (Pro 3.2): 1 = the sum does not match, the flash is NOT written (the list
+            // stays in RAM only, so a 7Dh read-back still matches); 2 = the flash is written. GSPro: 1 = "Failed
+            // to update codes!", anything else = "Codes updated OK".
             var r = _link.ExchangeWait(0);
-            if (r != 1)
-                throw new SharkException($"The GameShark reports that writing the codes failed (reply {r:X2}h). Try again; the old list may be damaged.");
+            if (r == 1)
+                throw new SharkException("The GameShark received the codes with a checksum error and did not write them to its flash " +
+                                         "(the old list is still there). Try again.");
         }
         finally
         {

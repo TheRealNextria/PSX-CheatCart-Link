@@ -156,7 +156,7 @@ cartridge sends at the same time. 32-bit values go MSB first (`0x40b542`).
 | `65h` | both | `0` -> `1` = main menu, `2` = in a game (in a game the game then continues) |
 | `66h` | menu | `0` x 4 -> console (`'P'`), cartridge type (1 = GameShark US), version (GSPro adds 100h), text length; then the text |
 | `7Dh` | menu | download the code list: len32, len data bytes (PC sends 0), sum32 (sum of the bytes) |
-| `7Ch` | menu | upload the code list: PC sends len32, the data, sum32; then `0` -> `1` once the flash is written |
+| `7Ch` | menu | upload the code list: PC sends len32, the data, sum32; then `0` -> `2` once the flash is written, or `1` when the sum does not match (the flash is not written, but the list is in RAM, so a `7Dh` read-back still matches) |
 | `01h` | game | read memory: blocks of (addr32, len32, len bytes) until (0, 0); then the 8-bit sum is exchanged (PC sends its sum, the reply is the cartridge's) |
 | `02h` | game | write memory: the same, PC -> cartridge |
 | `64h` | game | leave the comms handler; the game continues (GSPro sends it after `01h` / `02h`) |

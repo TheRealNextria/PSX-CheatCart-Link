@@ -221,6 +221,7 @@ public sealed class CheatList
         {
             if (name.Length == 0) throw new SharkException($"A {what} name cannot be empty.");
             bytes = NameCodec.Encode(format == ListFormat.V1 ? name.ToUpperInvariant() : name, format);
+            if (!NameCodec.FitsLength(name, format, out var tooLong)) throw new SharkException($"The {what} name {tooLong}");
         }
         ms.Write(bytes);
         ms.WriteByte(0);

@@ -110,6 +110,23 @@ public static class NameCodec
     }
 
     /// <summary>True when the text can be encoded.</summary>
+    /// <summary>
+    /// Longest game or cheat name (in bytes, so a token or {xx} counts as one) in the V2 lists: every Datel ROM
+    /// from GameShark 2.0 to Pro 3.2 (and the Action Replay / Game Buster / PAR3 lists) stops at exactly 30,
+    /// with many names of 30. Only the V1 list of the GameShark 1.99 has longer ones.
+    /// </summary>
+    public const int MaxLength = 30;
+
+    /// <summary>Checks the length limit (<see cref="MaxLength"/>, V2 only); call after <see cref="IsValid"/>.</summary>
+    public static bool FitsLength(string name, ListFormat format, out string? error)
+    {
+        int n = format == ListFormat.V2 ? Encode(name, format).Length : 0;
+        error = n > MaxLength
+            ? $"\"{name}\" is {n} characters long; the GameShark shows names of at most {MaxLength} characters."
+            : null;
+        return error is null;
+    }
+
     public static bool IsValid(string name, ListFormat format, out string? error)
     {
         try

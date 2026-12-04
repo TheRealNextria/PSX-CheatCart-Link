@@ -226,7 +226,9 @@ try
             CheatList.FromCodeBlob(blob);                       // check before sending
             sw.Restart();
             gs.UploadCodes(blob, progress, () => Console.WriteLine("\rall sent, the GameShark writes its flash..."), cts.Token);
-            Console.WriteLine($"upload OK ({blob.Length:N0} bytes in {sw.Elapsed.TotalSeconds:F1} s); reading back...");
+            Console.WriteLine($"upload OK ({blob.Length:N0} bytes in {sw.Elapsed.TotalSeconds:F1} s); waiting for the restart...");
+            gs.WaitForMenu(TimeSpan.FromSeconds(90), cts.Token);
+            Console.WriteLine("back in the main menu; reading back...");
             var back = gs.DownloadCodes(progress, null, cts.Token);
             Console.WriteLine(back.AsSpan().SequenceEqual(blob) ? "\rread back: exactly the same" : "\rread back: DIFFERENT!");
             break;

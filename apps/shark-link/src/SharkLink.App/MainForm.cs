@@ -301,10 +301,11 @@ internal sealed class MainForm : Form
         if (_client is not { } c) return;
         _cartLabel.Text = c.Mode switch
         {
-            CartMode.Menu when c.Info is { } i => $"{c.PortName}  ·  {i.TypeName}" + (i.Text.Length > 0 ? $"  ·  {i.Text}" : "") +
+            // the port is already shown in the Adapter box
+            CartMode.Menu when c.Info is { } i => i.TypeName + (i.Text.Length > 0 ? $"  ·  {i.Text}" : "") +
                                                  (i.SupportsCodeList ? "" : "  ·  no code list transfer"),
-            CartMode.Game => $"{c.PortName}  ·  in a game",
-            _ => $"{c.PortName}  ·  connected",
+            CartMode.Game => "In a game",
+            _ => "Connected",
         };
     }
 
@@ -576,6 +577,9 @@ internal sealed class MainForm : Form
             SetProgressMaximum(blob.Length);
             c.UploadCodes(blob, p, () => StatusFromWorker("Step 2/3: the GameShark writes its flash (do not switch off)..."), ct);
 
+            // the cartridge restarts the console once the flash is written: wait for its main menu
+            StatusFromWorker("Step 3/3: the GameShark restarts the console; waiting for its main menu...");
+            c.WaitForMenu(TimeSpan.FromSeconds(90), ct);
             StatusFromWorker("Step 3/3: downloading the list again to check it...");
             var back = c.DownloadCodes(p, SetProgressMaximum, CancellationToken.None);
             bool same = back.AsSpan().SequenceEqual(blob);

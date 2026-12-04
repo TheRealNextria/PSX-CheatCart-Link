@@ -94,8 +94,14 @@ internal static class RoundTrip
         }
 
         // the transfer format of the cartridge (V2)
-        var again = CheatList.FromCodeBlob(list.ToCodeBlob());
-        if (!SameExceptMaster(again, list)) problems.Add("the cartridge transfer format does not give the same list back");
+        // (a 1.99 list has names over NameCodec.MaxLength, which a Pro 3.x cannot take: skip it there)
+        bool longNames = list.Format == ListFormat.V1 && list.Games.Any(g =>
+            !NameCodec.FitsLength(g.Name, ListFormat.V2, out _) || g.Cheats.Any(c => !NameCodec.FitsLength(c.Name, ListFormat.V2, out _)));
+        if (!longNames)
+        {
+            var again = CheatList.FromCodeBlob(list.ToCodeBlob());
+            if (!SameExceptMaster(again, list)) problems.Add("the cartridge transfer format does not give the same list back");
+        }
 
         return $"{what}; {list.Games.Count} games, {list.CheatCount} cheats, {list.CodeCount} codes; " +
                (other == 0 ? "all names re-encode exactly" : $"{other} of {names} names re-encode with other token bytes");
