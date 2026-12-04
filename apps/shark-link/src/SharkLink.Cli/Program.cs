@@ -11,7 +11,7 @@ using SharkLink;
 //   sharklink [--port COM6] trace               log every step of getting in step and two handshakes
 //   sharklink [--port COM6] download <codes.bin> [list.txt]
 //   sharklink [--port COM6] upload <list.txt | codes.bin>
-//   sharklink [--port COM6] read <addr> <len> [file]    in a game
+//   sharklink [--port COM6] [--log] read <addr> <len> [file]    in a game (addr in hex, len decimal or 0x / h)
 //   sharklink [--port COM6] write <addr> <hex bytes>    in a game
 
 var argList = args.ToList();
@@ -21,6 +21,12 @@ if (pi >= 0 && pi + 1 < argList.Count)
 {
     port = argList[pi + 1];
     argList.RemoveRange(pi, 2);
+}
+
+if (argList.Remove("--log"))
+{
+    var lt = Stopwatch.StartNew();
+    GameSharkClient.Log = m => Console.WriteLine($"[{lt.ElapsedMilliseconds,6} ms] {m}");
 }
 
 if (argList.Count == 0)
@@ -103,6 +109,89 @@ try
             }
             return 0;
         }
+
+        case "tracegame":
+        {
+            // in a game: times each handshake with and without getting in step first (for hardware debugging)
+            using var link = LptUsbLink.Open(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB7 adapter found."));
+            var t = Stopwatch.StartNew();
+            void Log(string s) => Console.WriteLine($"[{t.ElapsedMilliseconds,6} ms] {s}");
+            bool Hand(string label, int tries)
+            {
+                for (int i = 0; i < tries; i++)
+                {
+                    int g = link.TryExchange((byte)'G', LptUsbLink.StepTimeoutMs);
+                    if (g != 'g') { Log($"{label}: G -> {g:X2}"); continue; }
+                    int tt = link.TryExchange((byte)'T', LptUsbLink.StepTimeoutMs);
+                    Log($"{label}: G -> 67, T -> {tt:X2}");
+                    if (tt == 't') return true;
+                }
+                return false;
+            }
+            void Sync(string label)
+            {
+                for (int i = 0; i < 80; i++)
+                {
+                    link.ExchangeNibble(3, tries: 20);
+                    int r = link.TryExchange(3, 5);
+                    if (r is 'g' or 't') { Log($"{label}: in step after {i + 1} tries ({r:X2})"); return; }
+                }
+                Log($"{label}: no answer to the sync");
+            }
+            int X(byte b) => link.TryExchange(b, LptUsbLink.StepTimeoutMs);
+
+            if (argList.Contains("resume"))
+            {
+                // recover a game left stopped inside a command: handshake, then 64h
+                Log($"G -> {X((byte)'G'):X2}, T -> {X((byte)'T'):X2}, 64 -> {X(0x64):X2}");
+                return 0;
+            }
+            if (argList.Contains("always"))
+            {
+                // the way GameSharkClient now does it: sync before every handshake, all single 'X' with a timeout
+                Sync("1 sync"); Hand("1", 2);
+                Log($"65 -> {X(0x65):X2}, mode -> {X(0):X2}");
+                Sync("2 sync"); Hand("2", 2);
+                Log($"01 -> {X(0x01):X2}");
+                byte[] h = [0x80, 0x01, 0x00, 0x00, 0, 0, 0, 16];
+                Log("header -> " + (argList.Contains("p")
+                    ? Convert.ToHexString(link.Exchange(h))                     // pipelined, as ReadMemory does
+                    : string.Join(" ", h.Select(b => X(b).ToString("X2")))));
+                int[] d;
+                if (argList.Contains("b"))
+                {
+                    // the firmware's block receive ('B'); on a stall abort it and finish with single exchanges
+                    link.IdleTimeoutMs = 2000;
+                    try { d = link.Receive(16).Select(v => (int)v).ToArray(); }
+                    catch (SharkException e)
+                    {
+                        Log($"B failed: {e.Message}");
+                        d = Enumerable.Range(0, 16).Select(_ => X(0)).ToArray();
+                    }
+                }
+                else d = Enumerable.Range(0, 16).Select(_ => X(0)).ToArray();
+                Log("data -> " + string.Join(" ", d.Select(v => v.ToString("X2"))));
+                Log("end -> " + string.Join(" ", Enumerable.Range(0, 8).Select(_ => X(0).ToString("X2"))));
+                byte s = (byte)d.Sum(v => v & 0xFF);
+                Log($"sum {s:X2} -> {X(s):X2}");
+                Sync("3 sync"); Hand("3", 2);
+                Log($"64 -> {X(0x64):X2} (game continues)");
+                return 0;
+            }
+            if (!Hand("A no sync", 4)) { Sync("A sync"); Hand("A after sync", 4); }
+            Log($"65 -> {X(0x65):X2}, mode -> {X(0):X2}");
+            if (!Hand("B no sync", 4)) { Sync("B sync"); Hand("B after sync", 4); }
+            Log($"01 -> {X(0x01):X2}");
+            byte[] head = [0x80, 0x01, 0x00, 0x00, 0, 0, 0, 4];
+            foreach (var b in head) X(b);
+            var data = Enumerable.Range(0, 4).Select(_ => (byte)X(0)).ToArray();
+            for (int i = 0; i < 8; i++) X(0);
+            byte sum = (byte)data.Sum(b => b);
+            Log($"read 80010000: {Convert.ToHexString(data)}, sum {sum:X2} -> cartridge {X(sum):X2}");
+            if (!Hand("C no sync", 4)) { Sync("C sync"); Hand("C after sync", 4); }
+            Log($"64 -> {X(0x64):X2} (game continues)");
+            return 0;
+        }
     }
 
     using var cts = new CancellationTokenSource();
@@ -145,7 +234,7 @@ try
 
         case "read" when argList.Count >= 3:
         {
-            uint addr = ParseNum(argList[1]);
+            uint addr = ParseAddress(argList[1]);
             int len = (int)ParseNum(argList[2]);
             sw.Restart();
             var data = gs.ReadMemory(addr, len, progress, cts.Token);
@@ -157,7 +246,7 @@ try
 
         case "write" when argList.Count >= 3:
         {
-            uint addr = ParseNum(argList[1]);
+            uint addr = ParseAddress(argList[1]);
             var data = Convert.FromHexString(string.Concat(argList.Skip(2)).Replace(" ", ""));
             gs.WriteMemory(addr, data, null, cts.Token);
             Console.WriteLine($"wrote {data.Length} bytes at {addr:X8}, checksum OK");
@@ -191,6 +280,10 @@ static CheatList LoadBinary(string path, out string where)
     where = "code list from the cartridge";
     return CheatList.FromCodeBlob(data);
 }
+
+// addresses are always hex (80010000 = 80010000h), with or without 0x / h
+static uint ParseAddress(string s) =>
+    uint.Parse(s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? s[2..] : s.TrimEnd('h', 'H'), NumberStyles.HexNumber);
 
 static uint ParseNum(string s) =>
     s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

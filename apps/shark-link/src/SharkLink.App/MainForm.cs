@@ -708,15 +708,9 @@ internal sealed class MainForm : Form
             RequireGame(c, ct);
             var sw = Stopwatch.StartNew();
             var ram = new SparseRam();
-            int done = 0;
-            foreach (var (offset, length) in plan)
-            {
-                int before = done;
-                var part = c.ReadMemory(MemorySearch.RamBase + (uint)offset, length,
-                    new Progress<int>(n => p.Report(before + n)), ct);
-                ram.Add(offset, part);
-                done += length;
-            }
+            // all ranges in one 01h command: one handshake and one stop of the game
+            var parts = c.ReadMemory(plan.Select(r => (MemorySearch.RamBase + (uint)r.Offset, r.Length)).ToList(), p, ct);
+            for (int i = 0; i < plan.Count; i++) ram.Add(plan[i].Offset, parts[i]);
             int was = search.Count;
             search.Apply(op, ram, a, b);
             var secs = sw.Elapsed.TotalSeconds;

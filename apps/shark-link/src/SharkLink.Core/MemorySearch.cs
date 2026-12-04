@@ -42,8 +42,11 @@ public sealed class MemorySearch
     /// <summary>History is kept once this few possibilities are left.</summary>
     public const int HistoryLimit = 5000;
 
-    /// <summary>Ranges closer than this are read in one go (a read command costs about as much as this many bytes).</summary>
-    public const int MergeGap = 64;
+    /// <summary>
+    /// Ranges closer than this are read in one go. All ranges go in one 01h command, so a range costs only its
+    /// 8-byte block header (about as much as reading 16 more bytes).
+    /// </summary>
+    public const int MergeGap = 16;
 
     private byte[]? _snapshot;          // after Begin: the whole RAM; null once there is a list
     private bool _fresh;                // started without Begin: all addresses, no previous values

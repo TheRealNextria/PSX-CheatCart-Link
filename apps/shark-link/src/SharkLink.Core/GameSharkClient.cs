@@ -102,6 +102,9 @@ public sealed class GameSharkClient : IDisposable
 
     private GameSharkClient(LptUsbLink link) => _link = link;
 
+    /// <summary>Optional step log for hardware debugging (the CLI's --log).</summary>
+    public static Action<string>? Log { get; set; }
+
     /// <summary>Opens the adapter, gets in step with the cartridge and asks where it is (menu / game).</summary>
     public static GameSharkClient Connect(string portName, CancellationToken ct = default)
     {
@@ -133,7 +136,7 @@ public sealed class GameSharkClient : IDisposable
             ct.ThrowIfCancellationRequested();
             _link.ExchangeNibble(3, tries: 20);
             int r = _link.TryExchange(3, 5);
-            if (r is 'g' or 't') return;
+            if (r is 'g' or 't') { Log?.Invoke($"sync: {r:X2} after {i + 1} tries"); return; }
             if (i >= 40) Thread.Sleep(10);
         }
         throw new SharkException(
@@ -144,18 +147,23 @@ public sealed class GameSharkClient : IDisposable
 
     /// <summary>
     /// 'G' until 'g', then 'T' -> 't' (GSPro 0x40b061). In a game the first 'G' waits for the cartridge's poll.
-    /// The main menu only enters its command handler when it reads byte 3 (menu program 8009314Ch, Pro 3.2),
-    /// and goes back to its loop after every command, so outside a game each command starts by getting in step.
+    /// The cartridge only enters its command handler when it reads byte 3 (menu program 8009314Ch, Pro 3.2),
+    /// and goes back to its loop (menu) or to the game after every command, so each command starts by getting
+    /// in step. Measured on a Pro 3.2 in a game: 'G' without it times out (500 ms per try), with it the handshake
+    /// takes about 10 ms. Inside a command (before 64h) it is not needed, but does no harm.
     /// </summary>
     private void Handshake()
     {
         for (int round = 0; round < 4; round++)
         {
-            if (Mode != CartMode.Game || round > 0) Synchronize();
+            Synchronize();
             for (int i = 0; i < 25; i++)
             {
-                if (_link.TryExchange((byte)'G', LptUsbLink.StepTimeoutMs) != 'g') continue;
-                if (_link.TryExchange((byte)'T', LptUsbLink.StepTimeoutMs) == 't') return;
+                int g = _link.TryExchange((byte)'G', LptUsbLink.StepTimeoutMs);
+                if (g != 'g') { Log?.Invoke($"G -> {g:X2}"); continue; }
+                int t = _link.TryExchange((byte)'T', LptUsbLink.StepTimeoutMs);
+                Log?.Invoke($"G -> 67, T -> {t:X2}");
+                if (t == 't') return;
             }
         }
         throw new SharkException("The GameShark does not accept commands (no reply to the handshake). Connect again.");
@@ -164,7 +172,8 @@ public sealed class GameSharkClient : IDisposable
     private void Command(byte cmd)
     {
         Handshake();
-        _link.Exchange(cmd);
+        var r = _link.Exchange(cmd);
+        Log?.Invoke($"command {cmd:X2}h -> {r:X2}");
     }
 
     private byte Byte(byte send = 0) => _link.Exchange(send);
@@ -264,29 +273,53 @@ public sealed class GameSharkClient : IDisposable
     public byte[] ReadMemory(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+        return ReadMemory([(address, length)], progress, ct)[0];
+    }
+
+    /// <summary>
+    /// 01h with several ranges in one command: the block list takes any number of (address, length) pairs,
+    /// so the game is stopped once and there is one handshake, one sum and one resume for all of them
+    /// (a handshake in a game waits for the cartridge's poll, which made one command per range very slow).
+    /// Returns the data of each range, in order. <paramref name="progress"/> counts bytes over all ranges.
+    /// </summary>
+    public byte[][] ReadMemory(IReadOnlyList<(uint Address, int Length)> ranges, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (ranges.Count == 0 || ranges.Any(r => r.Length <= 0)) throw new ArgumentOutOfRangeException(nameof(ranges));
         ct.ThrowIfCancellationRequested();
-        var data = new byte[length];
+        var result = ranges.Select(r => new byte[r.Length]).ToArray();
         Command(CmdReadMem);
         byte sum = 0;
-        for (int pos = 0; pos < length && !ct.IsCancellationRequested; pos += MemoryBlock)
+        int done = 0;
+        for (int i = 0; i < ranges.Count && !ct.IsCancellationRequested; i++)
         {
-            int n = Math.Min(MemoryBlock, length - pos);
-            Exchange32(address + (uint)pos);
-            Exchange32((uint)n);
-            int before = pos;
-            var part = _link.Receive(n, progress is null ? null : new Progress<int>(k => progress.Report(before + k)));
-            part.CopyTo(data, pos);
-            foreach (var b in part) sum += b;
+            var (address, length) = ranges[i];
+            for (int pos = 0; pos < length && !ct.IsCancellationRequested; pos += MemoryBlock)
+            {
+                int n = Math.Min(MemoryBlock, length - pos);
+                ExchangeBlockHeader(address + (uint)pos, (uint)n);
+                Log?.Invoke($"block {address + (uint)pos:X8} {n}: header sent");
+                int before = done;
+                var part = _link.Receive(n, progress is null ? null : new Progress<int>(k => progress.Report(before + k)));
+                part.CopyTo(result[i], pos);
+                foreach (var b in part) sum += b;
+                done += n;
+            }
         }
-        Exchange32(0);                         // end of the block list
-        Exchange32(0);
+        Log?.Invoke("data received");
+        ExchangeBlockHeader(0, 0);             // end of the block list
         var theirs = Byte(sum);
+        Log?.Invoke($"sum {sum:X2} -> {theirs:X2}");
         Resume();                              // the transfer is complete: let the game continue
         if (theirs != sum)
             throw new SharkException($"Checksum error while reading memory (cartridge {theirs:X2}h, received {sum:X2}h).");
         ct.ThrowIfCancellationRequested();
-        return data;
+        return result;
     }
+
+    /// <summary>Address and length of a 01h / 02h block, both MSB first, in one pipelined exchange.</summary>
+    private void ExchangeBlockHeader(uint address, uint length) =>
+        _link.Exchange([(byte)(address >> 24), (byte)(address >> 16), (byte)(address >> 8), (byte)address,
+                        (byte)(length >> 24), (byte)(length >> 16), (byte)(length >> 8), (byte)length]);
 
     /// <summary>02h (in a game): writes memory, checked with the cartridge's 8-bit sum.</summary>
     public void WriteMemory(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
