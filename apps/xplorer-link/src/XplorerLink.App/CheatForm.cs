@@ -32,7 +32,7 @@ internal sealed class CheatForm : Form
     private readonly TextBox _name = new()
     {
         BackColor = Theme.Field, ForeColor = Theme.Accent, BorderStyle = BorderStyle.FixedSingle,
-        Font = new Font("Segoe UI", 10f),
+        Font = new Font("Segoe UI", 10f), MaxLength = CheatList.NameLength,
     };
     private readonly Label _codesLabel = new()
     {

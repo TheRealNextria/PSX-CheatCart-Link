@@ -70,8 +70,16 @@ public sealed class XplorerClient : IDisposable
     public const int VramWidth = 1024, VramHeight = 512;
     private const int VramTile = 32;                 // 5713h returns 32 x 32 pixels (800h bytes)
 
-    /// <summary>RAM buffer X-Link uses for 5755h (from X-Link's upload log).</summary>
+    /// <summary>RAM buffer X-Link 95 uses for 5755h with a 512 KB image (from X-Link's upload log).</summary>
     public const uint BurnBuffer = 0x80080000;
+
+    /// <summary>
+    /// The DOS X-Link 1.09 burns 256 KB from 80040000h (code at 24CC0h in XLink.exe). A 256 KB chip
+    /// (1.x / 2.00x) burned with 512 KB answers "FF": the cartridge also checks the upper half, where
+    /// no flash is, and shows a purple screen; with 256 KB it answers "OF" and shows a green screen.
+    /// </summary>
+    public const uint SmallBurnBuffer = 0x80040000;
+    public const int SmallChip = 0x40000;
 
     private readonly LptUsbLink _link;
     private bool _newer;
@@ -267,11 +275,17 @@ public sealed class XplorerClient : IDisposable
     /// "OF", or "FF": with firmware 2.008 the flash was found exactly right after an "FF",
     /// so the caller must read the ROM back and compare instead of trusting this reply.
     /// </returns>
-    public string BurnRom(byte[] image, IProgress<int>? sending, Action? burning, CancellationToken ct)
+    /// <param name="length">
+    /// bytes to burn from the start of the image: <see cref="RomLength"/> (as X-Link 95), or
+    /// <see cref="SmallChip"/> for a 256 KB chip (as the DOS X-Link, buffer <see cref="SmallBurnBuffer"/>)
+    /// </param>
+    public string BurnRom(byte[] image, IProgress<int>? sending, Action? burning, CancellationToken ct, int length = RomLength)
     {
         if (image.Length != RomLength) throw new ArgumentException("The ROM image must be 512 KB.", nameof(image));
+        if (length != RomLength && length != SmallChip) throw new ArgumentOutOfRangeException(nameof(length));
+        image = image[..length];
         Command(CmdBurn);
-        _link.Send32(BurnBuffer);
+        _link.Send32(length == SmallChip ? SmallBurnBuffer : BurnBuffer);
         _link.Send32((uint)image.Length);
         const int chunk = 1024;
         for (int pos = 0; pos < image.Length; pos += chunk)

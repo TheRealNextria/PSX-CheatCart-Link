@@ -39,7 +39,7 @@ the result is byte for byte the same as FCD's own (the 21st differs only in that
 | Download the cheat list (X-Link `@Parse FCD` text file) | 5747h | done |
 | Trainer (search for changing values; the state is saved in %APPDATA%\XplorerLink\search.bin and can be resumed) | 5754h | done |
 | Cheat list editor (kept in %APPDATA%\XplorerLink\cheats.txt) | – | done |
-| Upload a cheat list (whole 512 KB ROM to 80080000h, burned by the cartridge; backup + read-back check) | 5755h | done, test with care |
+| Upload a cheat list (burned by the cartridge; backup + read-back check). 512 KB ROM to 80080000h as X-Link 95; a 256 KB chip (1.x / 2.00x) gets 256 KB to 80040000h as the DOS X-Link, else it answers "FF" and shows a purple screen (with 256 KB: "OF", green screen, tested on 2.008) | 5755h | done, test with care |
 | Write memory (Mem Edit, double-click a byte, Set Value in the search list) | 5753h SetMem | done |
 | Watch list (named addresses per game, live values; kept in %APPDATA%\XplorerLink\watch.txt) | 5754h | done |
 | Lock Value: the PC writes a value again 5 times a second (a trainer without uploading) | 5753h | done |

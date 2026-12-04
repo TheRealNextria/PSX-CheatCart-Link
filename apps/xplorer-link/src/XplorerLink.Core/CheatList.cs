@@ -76,6 +76,9 @@ public sealed class CheatList
 
     private const int MaxName = 128;
 
+    /// <summary>Longest game or cheat name the editors accept (typed names; lists that are read keep their names).</summary>
+    public const int NameLength = 30;
+
     private static readonly Encoding Latin1 = Encoding.Latin1;
 
     public List<CheatGame> Games { get; } = [];

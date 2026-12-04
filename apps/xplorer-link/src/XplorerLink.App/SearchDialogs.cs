@@ -148,8 +148,8 @@ internal sealed class SetValueDialog : FireDialog
 /// <summary>Turns a found address into a cheat in the cheat list.</summary>
 internal sealed class AddCheatDialog : FireDialog
 {
-    private readonly ComboBox _game = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat };
-    private readonly TextBox _name = new() { Text = "Infinite " };
+    private readonly ComboBox _game = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, MaxLength = CheatList.NameLength };
+    private readonly TextBox _name = new() { Text = "Infinite ", MaxLength = CheatList.NameLength };
     private readonly TextBox _value = new();
     private readonly Label _codes = new() { AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Accent, Font = new Font("Consolas", 10f) };
 

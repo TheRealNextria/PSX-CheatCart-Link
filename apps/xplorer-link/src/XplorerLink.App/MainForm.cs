@@ -11,7 +11,6 @@ namespace XplorerLink.App;
 internal sealed class MainForm : Form
 {
     private const string AutoPort = "Auto";
-    private const string Later = "Coming in a later version";
 
     private readonly Panel _header = new() { BackColor = Color.Transparent };
     private readonly ComboBox _portBox = Combo(90);
@@ -23,7 +22,6 @@ internal sealed class MainForm : Form
     private readonly FireButton _trainerButton = new() { Text = "Watch" };
     private readonly FireButton _memButton = new() { Text = "Mem Edit" };
     private readonly FireButton _infoButton = new() { Text = "Cart Info" };
-    private readonly FireButton _prefsButton = new() { Text = "Prefs", Enabled = false };
 
     // trainer result list
     private readonly ListView _list = new()
@@ -118,11 +116,10 @@ internal sealed class MainForm : Form
         Place(_cartLabel, 330, 104);
         _cartLabel.ForeColor = Theme.Accent;
 
-        // tool row (as X-Link: Trainer, Mem Edit, ..., Prefs)
+        // tool row (as X-Link: Trainer, Mem Edit, Cart Info)
         Place(_trainerButton, 18, 142);
         Place(_memButton, 140, 142);
         Place(_infoButton, 262, 142);
-        Place(_prefsButton, 532, 142);
 
         // trainer results
         _list.SetBounds(18, 182, 624, 190);
@@ -154,7 +151,7 @@ internal sealed class MainForm : Form
         AddTo(control, _editCheatsButton, 254, 26);
         AddTo(control, _uploadButton, 374, 26);
         _downloadButton.Width = 120;
-        AddTo(control, _downloadButton, 494, 62);
+        AddTo(control, _downloadButton, 494, 26);
         AddTo(control, _pauseBox, 18, 66);
         Controls.Add(control);
 
@@ -168,7 +165,6 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(_header);
 
-        _tips.SetToolTip(_prefsButton, Later);
         _tips.SetToolTip(_grabButton, "Screen grab and Freeze Frame: read the PS1 video memory, step the game frame by frame, save as PNG or BMP");
         _grabButton.Click += (_, _) => ShowGrab();
         _tips.SetToolTip(_downloadButton, "Download the cheat list from the Xplorer (read only). Save it as an X-Link cheat file or as a ROM backup.");
@@ -322,6 +318,11 @@ internal sealed class MainForm : Form
     /// <summary>The release text of the connected cartridge ("release 2.008"), or null.</summary>
     public string? CartRelease => _client?.Info?.Release;
 
+    /// <summary>"Xplorer release 2.19 PRO": the product name before the release, unless the text has one already.</summary>
+    private static string DisplayRelease(string release) =>
+        System.Text.RegularExpressions.Regex.IsMatch(release, @"Xpl|X-?Term", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            ? release : "Xplorer " + release;
+
     /// <summary>Pause PSX is ticked: the game is frozen.</summary>
     public bool Paused => _pauseBox.Checked;
 
@@ -370,7 +371,7 @@ internal sealed class MainForm : Form
                 return XplorerClient.Connect(port, ct);
             }, ct);
             Settings.LastPort = _client.PortName;
-            _cartLabel.Text = $"{_client.PortName}  ·  {_client.Info!.Release}";
+            _cartLabel.Text = DisplayRelease(_client.Info!.Release);
             SetStatus("Connected");
         }
         catch (Exception e)
@@ -590,8 +591,12 @@ internal sealed class MainForm : Form
 
             // 4. burn
             Status("Step 2/3: sending the new ROM (do not switch off)...");
-            var offset = new Progress<int>(n => p.Report(XplorerClient.RomLength + n));
-            var reply = c.BurnRom(image, offset, () => Status("Step 2/3: burning the flash (do not switch off)..."), ct);
+            // a 256 KB chip (1.x / 2.00x) is burned with 256 KB, as the DOS X-Link does: with 512 KB the
+            // cartridge answers "FF" and shows a purple screen
+            int burnLength = XplorerRom.ChipEnd(baseRom) == XplorerClient.SmallChip ? XplorerClient.SmallChip : XplorerClient.RomLength;
+            AppLog.Write($"Upload: burning {burnLength / 1024} KB");
+            var offset = new Progress<int>(n => p.Report(XplorerClient.RomLength + (int)((long)n * XplorerClient.RomLength / burnLength)));
+            var reply = c.BurnRom(image, offset, () => Status("Step 2/3: burning the flash (do not switch off)..."), ct, burnLength);
             return () => burned = (image, backup, reply);
         }, 2 * XplorerClient.RomLength);
 
@@ -605,7 +610,9 @@ internal sealed class MainForm : Form
         SetStatus($"Burn finished (cartridge replied {b.Reply}). Press RESET on the PS1.");
         if (MessageBox.Show(this,
                 $"The flash has been burned (the cartridge replied \"{b.Reply}\").{nl}{nl}" +
-                $"The TV may now show a frozen progress bar or a purple / red screen: that is normal.{nl}{nl}" +
+                (b.Reply == "OF"
+                    ? $"The TV should show a green screen.{nl}{nl}"
+                    : $"The TV may now show a frozen progress bar or a purple / red screen.{nl}{nl}") +
                 $"Step 3/3: press RESET on the PS1 and wait for the Xplorer main menu. Then click OK: " +
                 $"the whole ROM is read back to check it (about 1 minute).",
                 "Upload Cheats", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
