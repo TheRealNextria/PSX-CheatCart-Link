@@ -26,6 +26,30 @@ internal static class Settings
     /// <summary>Backups of the cartridge's code list, made before every upload.</summary>
     public static string BackupDir => Path.Combine(Dir, "backups");
 
+    private static string BiosFile => Path.Combine(Dir, "bios.txt");
+
+    /// <summary>The PS1 BIOS as last read in a game (shown in Cart Info, also in the menu).</summary>
+    public static string? LastBios
+    {
+        get
+        {
+            try { return File.Exists(BiosFile) ? File.ReadAllText(BiosFile).Trim() : null; }
+            catch { return null; }
+        }
+        set
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(BiosFile, value ?? "");
+            }
+            catch
+            {
+                // not important
+            }
+        }
+    }
+
     public static string? LastPort
     {
         get

@@ -13,6 +13,10 @@ using SharkLink;
 //   sharklink [--port COM6] upload <list.txt | codes.bin>
 //   sharklink [--port COM6] [--log] read <addr> <len> [file]    in a game (addr in hex, len decimal or 0x / h)
 //   sharklink [--port COM6] write <addr> <hex bytes>    in a game
+//   sharklink cards | cardscan <slot> | cardexists <slot> <name>    main menu, memory cards (slot 1 or 2)
+//   sharklink cardread <slot> <name> <bytes> <file> | cardwrite <slot> <name> <file> | carddelete <slot> <name>
+//   sharklink cardformat <slot> yes
+//   sharklink mcdlist <image.mcd> [rebuilt.mcd]    offline: the saves in a card image
 
 var argList = args.ToList();
 string? port = null;
@@ -42,6 +46,27 @@ try
     {
         case "roundtrip" when argList.Count >= 2:
             return RoundTrip.Run(argList.Skip(1));
+
+        case "mcdlist" when argList.Count is 2 or 3:
+        {
+            // offline: the saves in a .mcd image; with a second file, rebuild the image from them (as Shark Link does)
+            var saves = CardImage.Saves(File.ReadAllBytes(argList[1]));
+            foreach (var (name, data) in saves)
+            {
+                var save = new CardSave(name, data.Length).WithHeader(data);
+                Console.WriteLine($"  {name,-20} {save.Blocks,2} block(s)  {save.Title}");
+            }
+            Console.WriteLine($"{saves.Count} save(s), {saves.Sum(s => s.Data.Length) / CardImage.BlockSize} of {CardImage.SaveBlocks} blocks");
+            if (argList.Count == 3)
+            {
+                var image = CardImage.Build(saves);
+                File.WriteAllBytes(argList[2], image);
+                var again = CardImage.Saves(image);
+                bool same = again.Count == saves.Count && again.Zip(saves).All(z => z.First.Name == z.Second.Name && z.First.Data.SequenceEqual(z.Second.Data));
+                Console.WriteLine(same ? "rebuilt: same saves" : "rebuilt: DIFFERENT");
+            }
+            return 0;
+        }
 
         case "parse" when argList.Count == 3:
         {
@@ -205,6 +230,63 @@ try
     switch (argList[0])
     {
         case "info":
+            break;
+
+        case "cards":
+        {
+            // the saves on both memory cards (74h, main menu)
+            for (int slot = 0; slot < 2; slot++)
+            {
+                var files = gs.ListCardFiles(slot, cts.Token);
+                Console.WriteLine(files is null ? $"slot {slot + 1}: FFh (no card, or the card is not ready)" : $"slot {slot + 1}: {files.Count} save(s)");
+                foreach (var f in files ?? []) Console.WriteLine($"  {f.Name,-20} {f.Size,6} bytes ({f.Blocks} blocks)");
+            }
+            break;
+        }
+
+        case "cardscan" when argList.Count == 2:
+        {
+            sw.Restart();
+            int q = 0;
+            var names = gs.ScanCardNames(int.Parse(argList[1]) - 1, n => q = n, cts.Token);
+            Console.WriteLine($"{names.Count} name(s), {q} queries in {sw.Elapsed.TotalSeconds:F1} s ({sw.ElapsedMilliseconds / Math.Max(1, q)} ms each)");
+            foreach (var name in names) Console.WriteLine($"  {name}");
+            break;
+        }
+
+        case "cardexists" when argList.Count == 3:
+            Console.WriteLine(gs.CardFileExists(int.Parse(argList[1]) - 1, argList[2], cts.Token) ? "yes" : "no");
+            break;
+
+        case "cardread" when argList.Count == 5:
+        {
+            // cardread <slot 1|2> <name> <bytes> <out file>
+            sw.Restart();
+            var data = gs.ReadCardFile(int.Parse(argList[1]) - 1, argList[2], int.Parse(argList[3]), progress, cts.Token);
+            File.WriteAllBytes(argList[4], data);
+            Console.WriteLine($"\r{data.Length:N0} bytes in {sw.Elapsed.TotalSeconds:F1} s, starts {Convert.ToHexString(data, 0, Math.Min(16, data.Length))}");
+            break;
+        }
+
+        case "cardwrite" when argList.Count == 4:
+        {
+            // cardwrite <slot 1|2> <name> <file>
+            var data = File.ReadAllBytes(argList[3]);
+            sw.Restart();
+            int r = gs.WriteCardFile(int.Parse(argList[1]) - 1, argList[2], data, progress,
+                () => Console.WriteLine("\rall sent, the PS1 writes the card..."), cts.Token);
+            Console.WriteLine($"result {r} after {sw.Elapsed.TotalSeconds:F1} s");
+            break;
+        }
+
+        case "carddelete" when argList.Count == 3:
+            gs.DeleteCardFile(int.Parse(argList[1]) - 1, argList[2], cts.Token);
+            Console.WriteLine("done");
+            break;
+
+        case "cardformat" when argList.Count == 3 && argList[2] == "yes":
+            gs.FormatCard(int.Parse(argList[1]) - 1, cts.Token);
+            Console.WriteLine("done");
             break;
 
         case "download" when argList.Count >= 2:

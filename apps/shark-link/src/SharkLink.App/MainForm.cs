@@ -19,6 +19,8 @@ internal sealed class MainForm : Form
 
     // tool row
     private readonly FireButton _memButton = new() { Text = "Memory" };
+    private readonly FireButton _cardButton = new() { Text = "Mem Card" };
+    private readonly FireButton _biosButton = new() { Text = "Dump BIOS..." };
     private readonly FireButton _infoButton = new() { Text = "Cart Info" };
     private readonly FireButton _backupsButton = new() { Text = "Backups..." };
 
@@ -65,6 +67,7 @@ internal sealed class MainForm : Form
     private GameSharkClient? _client;
     private CancellationTokenSource? _cts;
     private MemoryForm? _memForm;
+    private MemoryCardForm? _cardForm;
     private CheatForm? _cheatForm;
     private bool _busy;
     private Task? _quietTask;     // a background read (Auto refresh) in progress
@@ -113,6 +116,8 @@ internal sealed class MainForm : Form
         // tool row
         Place(_memButton, 18, 142);
         Place(_infoButton, 140, 142);
+        Place(_cardButton, 262, 142);
+        Place(_biosButton, 384, 142);
         Place(_backupsButton, 532, 142);
 
         // search results
@@ -160,6 +165,8 @@ internal sealed class MainForm : Form
         _tips.SetToolTip(_editCheatsButton, "View and edit the code list (kept on this PC, also works offline)");
         _tips.SetToolTip(_uploadButton, "Write the code list from Edit Cheats to the GameShark (main menu). The list on the cartridge is backed up first.");
         _tips.SetToolTip(_memButton, "Read and write memory as a hex dump (a game must be running)");
+        _tips.SetToolTip(_biosButton, "Read the PS1 BIOS (512 KB from BFC00000h) and save it as a file, with its version and CRC-32 (a game must be running)");
+        _tips.SetToolTip(_cardButton, "The saves on both memory cards: copy, export, import, delete, format (main menu)");
         _tips.SetToolTip(_infoButton, "Cartridge type and version (main menu)");
         _tips.SetToolTip(_stateButton, "Is the GameShark in its main menu or in a game?");
         _tips.SetToolTip(_backupsButton, "Open a backup of the cartridge's code list (made before every upload) to put it back");
@@ -168,6 +175,8 @@ internal sealed class MainForm : Form
         _connectButton.Click += async (_, _) => await ToggleConnectAsync();
         _infoButton.Click += async (_, _) => await ShowInfoAsync();
         _memButton.Click += (_, _) => ShowMemory();
+        _cardButton.Click += (_, _) => ShowMemoryCards();
+        _biosButton.Click += async (_, _) => await DumpBiosAsync();
         _backupsButton.Click += (_, _) => OpenBackup();
         _stateButton.Click += async (_, _) => await RunAsync("Getting state", (c, _, ct) =>
         {
@@ -277,7 +286,7 @@ internal sealed class MainForm : Form
         _refreshButton.Enabled = !_busy && !connected;
         _connectButton.Enabled = !_busy;
         _connectButton.Text = connected ? "Disconnect" : "Connect";
-        foreach (var b in new Control[] { _infoButton, _stateButton, _downloadButton, _uploadButton })
+        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton, _downloadButton, _uploadButton })
             b.Enabled = !_busy && connected;
         if (_client?.Info is { SupportsCodeList: false })   // only Pro 3.1 and 3.2 have the code list commands
             _downloadButton.Enabled = _uploadButton.Enabled = false;
@@ -440,15 +449,80 @@ internal sealed class MainForm : Form
     {
         await RunAsync("Reading the cartridge details", (c, _, ct) =>
         {
+            // the BIOS version: in a game two short reads (the menu has no memory read), else the last one read
+            bool fresh = false;
             if (c.GetMode(ct) == CartMode.Menu) c.GetInfo(ct);
+            else if (c.Mode == CartMode.Game)
+            {
+                var parts = c.ReadMemory([(PsxBios.DateAddress, 4), (PsxBios.TailAddress, PsxBios.TailLength)], null, ct);
+                Settings.LastBios = BiosText(PsxBios.Identify(parts[0], parts[1]), null);
+                fresh = true;
+            }
             return () =>
             {
                 ShowCart();
                 SetStatus("Ready");
-                using var dlg = new InfoForm(c);
+                using var dlg = new InfoForm(c, Settings.LastBios, fresh);
                 dlg.ShowDialog(this);
             };
         });
+    }
+
+    /// <summary>
+    /// Reads the whole BIOS through 01h (in a game: BFC00000h is readable like RAM), saves it and shows
+    /// its version and CRC-32. The file name says the version, region and CRC.
+    /// </summary>
+    private async Task DumpBiosAsync()
+    {
+        string dir = Path.Combine(Settings.Dir, "bios");
+        Directory.CreateDirectory(dir);
+        using var dlg = new SaveFileDialog
+        {
+            Filter = "BIOS image (*.bin)|*.bin|All files (*.*)|*.*",
+            FileName = $"bios_{DateTime.Now:yyyyMMdd_HHmmss}.bin",
+            InitialDirectory = dir,
+            Title = "Save the PS1 BIOS",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string path = dlg.FileName;
+        await RunAsync("Reading the PS1 BIOS (512 KB)", (c, p, ct) =>
+        {
+            RequireGame(c, ct);
+            var bios = c.ReadMemory(PsxBios.Base, PsxBios.Size, p, ct);
+            var info = PsxBios.Identify(bios);       // throws when the date is not a date: not a BIOS
+            uint crc = PsxBios.Crc32(bios);
+            File.WriteAllBytes(path, bios);
+            Settings.LastBios = BiosText(info, crc);
+            return () =>
+            {
+                string region = PsxBios.RegionName(info.Region);
+                SetStatus($"BIOS {info} CRC-32 {crc:x8} saved to {path}");
+                MessageBox.Show(this,
+                    $"BIOS {info.Version}{(region.Length > 0 ? $", {region}" : "")}, {info.TextDate}{Environment.NewLine}" +
+                    (info.VersionText.Length > 0 ? $"\"{info.VersionText}\"{Environment.NewLine}" : "") +
+                    $"CRC-32: {crc:x8}{Environment.NewLine}{Environment.NewLine}Saved to {path}",
+                    "PS1 BIOS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+        }, PsxBios.Size);
+    }
+
+    /// <summary>The BIOS for Cart Info: "version, region, date|version text" (| splits the two lines).</summary>
+    private static string BiosText(BiosInfo info, uint? crc)
+    {
+        string region = PsxBios.RegionName(info.Region);
+        string line = $"{info.Version}{(region.Length > 0 ? $", {region}" : "")}, {info.TextDate}" + (crc is { } c ? $", CRC-32 {c:x8}" : "");
+        return info.VersionText.Length > 0 ? line + "|" + info.VersionText : line;
+    }
+
+    private void ShowMemoryCards()
+    {
+        if (_cardForm is { IsDisposed: false })
+        {
+            _cardForm.Activate();
+            return;
+        }
+        _cardForm = new MemoryCardForm(this);
+        _cardForm.Show(this);
     }
 
     private void ShowMemory()

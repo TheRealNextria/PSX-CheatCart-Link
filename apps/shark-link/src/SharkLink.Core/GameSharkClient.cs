@@ -85,8 +85,20 @@ public sealed class GameSharkClient : IDisposable
     private const byte CmdResume = 0x64;       // in game: leave the comms handler, the game continues
     private const byte CmdMode = 0x65;         // reply 1 = main menu, 2 = in game (and the game continues)
     private const byte CmdInfo = 0x66;         // menu: console, type, version, text
-    private const byte CmdUploadCodes = 0x7C;  // menu: len32, data, sum32 -> 1 = flash written
+    private const byte CmdUploadCodes = 0x7C;  // menu: len32, data, sum32 -> 2 = flash written, 1 = sum error
     private const byte CmdDownloadCodes = 0x7D;// menu: -> len32, data, sum32
+    private const byte CmdCardRead = 0x73;     // menu: name[20], slot, len32 -> len bytes of the file (no status)
+    private const byte CmdCardDir = 0x74;      // menu: slot -> the saves on that card (BIOS firstfile / nextfile)
+    private const byte CmdCardWrite = 0x78;    // menu: name[20], slot, len32, data -> 0 = written, 1-3 = error
+    private const byte CmdCardDelete = 0x79;   // menu: name[20], slot -> 0 (always)
+    private const byte CmdCardFormat = 0x7A;   // menu: slot -> 0 (always)
+    private const byte CmdCardExists = 0x7B;   // menu: name[20], slot -> 1 = the file is there
+
+    /// <summary>A memory card block: saves are whole blocks.</summary>
+    public const int CardBlock = 8192;
+
+    /// <summary>Longest save file name on a memory card (the directory holds 20 characters + 0).</summary>
+    public const int CardNameLength = 20;
 
     /// <summary>Largest code list GSPro sends ("of 86016 bytes"); 1F01F000h..1F033FFFh on a Pro 3.x.</summary>
     public const int MaxCodeListSize = 86016;
@@ -239,6 +251,190 @@ public sealed class GameSharkClient : IDisposable
         var text = head[3] > 0 ? _link.Exchange(new byte[head[3]]) : [];
         Info = new CartInfo(head[0], head[1], 0x100 + head[2], Encoding.Latin1.GetString(text).TrimEnd('\0').Trim());
         return Info;
+    }
+
+    /// <summary>
+    /// 74h (main menu, Pro 3.2): the saves on a memory card, through the BIOS's firstfile / nextfile on
+    /// "bu00:*" / "bu10:*" (menu program 800AB9D4h). Slot 0 = slot 1, 1 = slot 2.
+    /// Null (FFh) when the cartridge does not count the card as ready. It sets that only when the card's
+    /// status changes (800AC400h compares with the last status, which starts as "ready"): a card that has
+    /// been in the slot since the PS1 was switched on gives FFh until it is pulled out and put back once
+    /// while the GameShark menu runs. Tested on a Pro 3.2: after that the list works every time.
+    /// The first card command after power-on also runs the BIOS _bu_init, which hangs the PS1 when a
+    /// FreePSXBoot card is in a slot.
+    /// </summary>
+    public List<CardSave>? ListCardFiles(int slot, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardDir);
+        var t = System.Diagnostics.Stopwatch.StartNew();
+        int idle = _link.IdleTimeoutMs;
+        _link.IdleTimeoutMs = 60_000;           // the BIOS card functions can be slow
+        try { return ReadCardDir(slot, t, ct); }
+        finally { _link.IdleTimeoutMs = idle; }
+    }
+
+    // The file commands (73h, 78h, 79h, 7Ah, 7Bh) call the BIOS file functions on "bu00:name" / "bu10:name"
+    // directly (menu program 800AB6A8h..800AB9D0h). They do not set up the card BIOS themselves: 74h does
+    // that the first time (InitCARD, StartCARD, _bu_init), so list a card before using these.
+
+    /// <summary>
+    /// 73h: reads <paramref name="length"/> bytes of a save (a whole number of 128-byte frames). The cartridge
+    /// gives no status: check that the file exists first (it sends whatever its buffer holds otherwise).
+    /// </summary>
+    public byte[] ReadCardFile(int slot, string name, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (length <= 0 || length % 128 != 0 || length > 15 * CardBlock)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardRead);
+        SendCardName(name, slot);
+        Exchange32((uint)length);
+        return WithIdleTimeout(() =>
+        {
+            var data = new byte[length];
+            data[0] = _link.ExchangeWait(0, ct);   // the BIOS reads the whole file first
+            if (length > 1) _link.Receive(length - 1, progress is null ? null : new Progress1(progress)).CopyTo(data, 1);
+            return data;
+        });
+    }
+
+    /// <summary>
+    /// 78h: writes a save (whole 8 KB blocks). An existing file with that name is deleted first by the
+    /// cartridge. Returns the cartridge's result: 0 = written, 1 = not all written, 2 = open failed,
+    /// 3 = could not create the file (card full, bad name).
+    /// </summary>
+    public int WriteCardFile(int slot, string name, byte[] data, IProgress<int>? progress = null, Action? writing = null,
+        CancellationToken ct = default)
+    {
+        if (data.Length == 0 || data.Length % CardBlock != 0 || data.Length > 15 * CardBlock)
+            throw new SharkException($"A save must be whole 8 KB blocks (1 to 15); this one is {data.Length} bytes.");
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardWrite);
+        SendCardName(name, slot);
+        Exchange32((uint)data.Length);
+        _link.Send(data, progress);
+        writing?.Invoke();
+        int r = WithIdleTimeout(() => _link.ExchangeWait(0));   // not cancellable: the card is being written
+        Log?.Invoke($"78h {name} slot {slot}: {r}");
+        return r;
+    }
+
+    /// <summary>79h: deletes a save (the cartridge gives no result: check with <see cref="CardFileExists"/>).</summary>
+    public void DeleteCardFile(int slot, string name, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardDelete);
+        SendCardName(name, slot);
+        WithIdleTimeout(() => _link.ExchangeWait(0));
+    }
+
+    /// <summary>7Ah: formats a card (all saves are lost; no result).</summary>
+    public void FormatCard(int slot, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardFormat);
+        Byte((byte)slot);
+        WithIdleTimeout(() => _link.ExchangeWait(0));
+    }
+
+    /// <summary>7Bh: is there a file with this name (BIOS firstfile, so ? and * work as wildcards)?</summary>
+    public bool CardFileExists(int slot, string name, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Command(CmdCardExists);
+        SendCardName(name, slot);
+        return WithIdleTimeout(() => _link.ExchangeWait(0)) == 1;
+    }
+
+    // Characters tried first when scanning names: what product codes and titles use.
+    private const string NameChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ";
+
+    /// <summary>
+    /// The file names on a card without 74h, by asking 7Bh with wildcards ("BA*", "BAS*", ...). Slower than
+    /// 74h (one command per letter tried) but works when 74h answers FFh. Returns the names, sorted.
+    /// </summary>
+    public List<string> ScanCardNames(int slot, Action<int>? queries = null, CancellationToken ct = default)
+    {
+        var names = new List<string>();
+        int n = 0;
+        bool Ask(string pattern)
+        {
+            queries?.Invoke(++n);
+            // the cartridge takes 20 characters: "...?*" at the end becomes "...?" (same matches)
+            return CardFileExists(slot, pattern.Length > CardNameLength ? pattern.TrimEnd('*') : pattern, ct);
+        }
+        // prefix* matches at least one name
+        void Walk(string prefix)
+        {
+            if (prefix.Length == CardNameLength || !Ask(prefix + "?*"))
+            {
+                names.Add(prefix);                  // nothing longer: prefix itself is the name
+                return;
+            }
+            if (prefix.Length > 0 && Ask(prefix)) names.Add(prefix);
+            bool found = false;
+            foreach (char c in NameChars)
+                if (Ask(prefix + c + "*")) { found = true; Walk(prefix + c); }
+            if (found) return;
+            // an unusual character (only looked for where no usual one goes on)
+            foreach (char c in Enumerable.Range(0x21, 0x5E).Select(i => (char)i))
+                if (c is not ('?' or '*') && !NameChars.Contains(c) && Ask(prefix + c + "*")) Walk(prefix + c);
+        }
+        if (Ask("*")) Walk("");
+        Log?.Invoke($"card scan slot {slot}: {names.Count} name(s), {n} queries");
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
+    private void SendCardName(string name, int slot)
+    {
+        if (name.Length == 0 || name.Length > CardNameLength || name.Any(c => c is < ' ' or > '~'))
+            throw new SharkException($"\"{name}\" is not a memory card file name (1 to {CardNameLength} ASCII characters).");
+        var b = new byte[CardNameLength + 1];
+        System.Text.Encoding.ASCII.GetBytes(name).CopyTo(b, 0);
+        b[CardNameLength] = (byte)slot;
+        _link.Exchange(b);
+    }
+
+    private T WithIdleTimeout<T>(Func<T> f)
+    {
+        int idle = _link.IdleTimeoutMs;
+        _link.IdleTimeoutMs = 60_000;           // the BIOS card functions are slow (a full card write: seconds)
+        try { return f(); }
+        finally { _link.IdleTimeoutMs = idle; }
+    }
+
+    /// <summary>Progress for the rest of a transfer whose first byte came separately.</summary>
+    private sealed class Progress1(IProgress<int> inner) : IProgress<int>
+    {
+        public void Report(int value) => inner.Report(value + 1);
+    }
+
+    private List<CardSave>? ReadCardDir(int slot, System.Diagnostics.Stopwatch t, CancellationToken ct)
+    {
+        var r0 = Byte((byte)slot);
+        Log?.Invoke($"74h slot byte -> {r0:X2} after {t.ElapsedMilliseconds} ms");
+        // 1 = card there, FFh = none. The cartridge answers only after the BIOS card calls; for a card it
+        // has not seen yet (new card: clear + load directory) that takes far longer than the 250 ms step
+        // timeout. If we give up, the cartridge waits for us forever (its exchange has no timeout).
+        var first = _link.ExchangeWait(0, ct);
+        Log?.Invoke($"74h slot {slot}: {first:X2}");
+        if (first != 1) return null;
+        Byte(1);                                // go on
+        var files = new List<CardSave>();
+        while (true)
+        {
+            var more = Byte();
+            Log?.Invoke($"74h entry flag {more:X2}");
+            if (more != 1) break;
+            var name = _link.Exchange(new byte[20]);
+            int size = (int)Exchange32(0);
+            int len = Array.IndexOf(name, (byte)0);  // the rest of the 20 bytes is left-over memory
+            files.Add(new CardSave(System.Text.Encoding.ASCII.GetString(name, 0, len < 0 ? name.Length : len), size));
+            Log?.Invoke($"74h {Convert.ToHexString(name)} size {size}");
+        }
+        return files;
     }
 
     /// <summary>

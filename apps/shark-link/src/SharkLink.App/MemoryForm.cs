@@ -345,7 +345,9 @@ internal sealed class MemoryForm : Form
 /// <summary>Cartridge information window.</summary>
 internal sealed class InfoForm : Form
 {
-    public InfoForm(GameSharkClient client)
+    /// <param name="bios">the BIOS as last read ("summary|version text"), or null</param>
+    /// <param name="biosFresh">read just now (in a game), not remembered from earlier</param>
+    public InfoForm(GameSharkClient client, string? bios = null, bool biosFresh = false)
     {
         Text = "Cart Info";
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -375,12 +377,21 @@ internal sealed class InfoForm : Form
                       $"Text       : {info.Text}{nl}{nl}" +
                       (info.SupportsCodeList
                           ? "Code list download and upload: supported."
-                          : $"Code list download and upload: not available ({CartInfo.CodeListCarts} only).")),
+                          : $"Code list download and upload: not available ({CartInfo.CodeListCarts} only).")) +
+                $"{nl}{nl}" + BiosLines(bios, biosFresh, nl),
         };
         var ok = new FireButton { Text = "OK", Location = new Point(458, 222), Width = 90, DialogResult = DialogResult.OK };
         Controls.Add(text);
         Controls.Add(ok);
         AcceptButton = ok;
+    }
+
+    private static string BiosLines(string? bios, bool fresh, string nl)
+    {
+        if (bios is null) return "PS1 BIOS   : not read yet (start a game, then Cart Info or Dump BIOS)";
+        var lines = bios.Split('|');
+        return $"PS1 BIOS   : {lines[0]}" + (lines.Length > 1 ? $"{nl}             {lines[1]}" : "") +
+               (fresh ? "" : $"{nl}             (read earlier in a game: the menu cannot read memory)");
     }
 
     protected override void OnPaintBackground(PaintEventArgs e) => Theme.PaintBackground(e.Graphics, ClientRectangle);
