@@ -11,7 +11,9 @@ rebuild byte for byte offline. Tested on hardware with a GameShark Pro 3.2:
 connecting, downloading the code list (the same list as GSPro gets) and
 uploading it (an edited list, still there after a console reset), and in
 a game memory read / write, the memory dump, Set value and the trainer search
-(a command starts within a few ms). Test now is not yet tested on hardware.
+(a command starts within a few ms), the memory cards (list, read, write,
+delete, format, .mcd images; a game loads a save written this way) and the
+BIOS dump. Test now is not yet tested on hardware.
 
 ## Which cartridges
 
@@ -54,6 +56,33 @@ new list, for a flash programmer.
 | Read / write memory in a game (Memory window) | 01h / 02h | done |
 | Trainer search (Begin, Greater, Less, ...), state kept in %APPDATA%\SharkLink\search.bin | 01h | done |
 | Test now in Edit Cheats (80/30 writes, Dx/Ex conditions, 50 repeaters) | 01h / 02h | done |
+| Mem Card window: both cards, titles and icons, copy, export / import (.PSX), delete, format (main menu) | 73h, 74h, 78h-7Bh | done |
+| Whole-card .mcd images, built from and written as saves (not a raw copy) | 73h, 74h, 78h, 7Ah | done |
+| Dump BIOS (512 KB, version and CRC-32) and the BIOS version in Cart Info (in a game) | 01h | done |
+
+## Memory cards
+
+The GameShark reaches the cards through the BIOS file functions on `bu00:` /
+`bu10:` (menu program 800AB6A8h-800ABB48h, Pro 3.2): 74h lists the saves (name
+and size), 73h reads a save, 78h writes one (an existing save with the same
+name is deleted first), 79h deletes, 7Ah formats, 7Bh says whether a name
+exists (`?` and `*` work). It has no command for raw card frames, so:
+
+- A **.mcd image** is built from the saves (fresh directory, saves in blocks
+  1-15). The saves are the same; the layout of the real card may differ.
+  Writing an image formats the card and writes its saves one by one; the old
+  saves are kept as an image in `%APPDATA%\SharkLink\saves` first.
+- **FreePSXBoot** cannot be put on a card this way (it needs a broken
+  directory entry). Take FreePSXBoot cards out before using the cards: the
+  first card command after power-on runs the BIOS `_bu_init`, which hangs the
+  PS1 on such a card.
+- 74h answers FFh for a card that has been in its slot since the PS1 was
+  switched on: the menu marks a card ready only when its status changes.
+  **Pull the card out and put it back once** while the GameShark menu runs;
+  after that the card can be listed every time. The other card commands do
+  not need this, but they need one 74h first (it sets up the card BIOS).
+- Every write is read back and compared. A save is read at about 2 KB/s, a
+  block written and checked in about 9 s.
 
 ## Backups
 
@@ -146,6 +175,11 @@ sharklink [--port COM6] download <codes.bin> [list.txt]
 sharklink [--port COM6] upload <list.txt | codes.bin>   (reads back and compares)
 sharklink [--port COM6] read <addr> <len> [file]         in a game
 sharklink [--port COM6] write <addr> <hex bytes>         in a game
+sharklink [--port COM6] cards                            main menu: the saves on both cards
+sharklink [--port COM6] cardread <slot> <name> <bytes> <file> | cardwrite <slot> <name> <file>
+sharklink [--port COM6] cardexists <slot> <name> | carddelete <slot> <name> | cardformat <slot> yes
+sharklink [--port COM6] cardscan <slot>                  names via 7Bh wildcards (slow, about 1 min per save)
+sharklink mcdlist <image.mcd> [rebuilt.mcd]              offline: the saves in a card image
 ```
 
 ## Build
