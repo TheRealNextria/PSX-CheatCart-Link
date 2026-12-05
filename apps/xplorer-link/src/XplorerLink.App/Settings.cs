@@ -29,6 +29,30 @@ internal static class Settings
     /// <summary>The log: status lines, errors and upload steps (see <see cref="AppLog"/>).</summary>
     public static string LogFile => Path.Combine(Dir, "xplorerlink.log");
 
+    private static string FreePsxBootFile => Path.Combine(Dir, "freepsxboot.txt");
+
+    /// <summary>The folder with the FreePSXBoot memory card images (chosen once).</summary>
+    public static string? FreePsxBootFolder
+    {
+        get
+        {
+            try { return File.Exists(FreePsxBootFile) ? File.ReadAllText(FreePsxBootFile).Trim() : null; }
+            catch { return null; }
+        }
+        set
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(FreePsxBootFile, value ?? "");
+            }
+            catch
+            {
+                // not important
+            }
+        }
+    }
+
     public static string? LastPort
     {
         get

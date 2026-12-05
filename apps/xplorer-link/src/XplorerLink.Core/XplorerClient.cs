@@ -65,6 +65,10 @@ public sealed class XplorerClient : IDisposable
     private const ushort CmdGetVram = 0x5713;
     private const ushort CmdVideoWord = 0x5714;
     private const ushort CmdGrabPcx = 0x5750;
+    private const ushort CmdCardInit = 0x5707;
+    private const ushort CmdCardPresent = 0x570B;
+    private const ushort CmdCardReadSector = 0x570D;
+    private const ushort CmdCardWriteSector = 0x570E;
 
     /// <summary>PS1 video memory: 1024 x 512 pixels of 16 bit.</summary>
     public const int VramWidth = 1024, VramHeight = 512;
@@ -450,6 +454,69 @@ public sealed class XplorerClient : IDisposable
             progress?.Report(packet + 1);
         }
     }
+
+    /// <summary>
+    /// 5707h, sent by the DOS X-Link 1.09 before its Memory Card Manager ("Initialising Cards..");
+    /// the cartridge answers one byte (meaning unknown). Xplorer menu only.
+    /// </summary>
+    public byte InitMemoryCards()
+    {
+        Command(CmdCardInit);
+        return ReceiveByte(CancellationToken.None);
+    }
+
+    /// <summary>570Bh: Tx(Slot8: 0 or 1), Rx one byte; 0 = a card is in the slot (DOS X-Link 1.09).</summary>
+    public bool MemoryCardPresent(int slot)
+    {
+        if (slot is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(slot));
+        Command(CmdCardPresent);
+        _link.Send((byte)slot);
+        return ReceiveByte(CancellationToken.None) == 0;
+    }
+
+    /// <summary>
+    /// 570Dh: one 128-byte frame of a memory card: Tx(Port8, Sector16), Rx 80h bytes, no checksum.
+    /// Port 00h = slot 1, 10h = slot 2 (as the DOS X-Link 1.09).
+    /// </summary>
+    public byte[] ReadMemoryCardFrame(int slot, int frame)
+    {
+        if (slot is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(slot));
+        if (frame is < 0 or >= MemoryCard.Frames) throw new ArgumentOutOfRangeException(nameof(frame));
+        Command(CmdCardReadSector);
+        _link.Send(slot == 0 ? (byte)0x00 : (byte)0x10);
+        _link.Send((byte)(frame >> 8));
+        _link.Send((byte)frame);
+        return _link.Receive(MemoryCard.FrameSize, _newer);
+    }
+
+    /// <summary>
+    /// 570Eh: writes one 128-byte frame: Tx(Port8, Sector16, Data[80h]), no reply and no checksum
+    /// (as the DOS X-Link 1.09); the caller reads the frames back to check them.
+    /// </summary>
+    public void WriteMemoryCardFrame(int slot, int frame, ReadOnlySpan<byte> data)
+    {
+        if (slot is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(slot));
+        if (frame is < 0 or >= MemoryCard.Frames) throw new ArgumentOutOfRangeException(nameof(frame));   // frame 0 (the "MC" header) only for Format
+        if (data.Length != MemoryCard.FrameSize) throw new ArgumentException("A frame is 128 bytes.", nameof(data));
+        Command(CmdCardWriteSector);
+        _link.Send(slot == 0 ? (byte)0x00 : (byte)0x10);
+        _link.Send((byte)(frame >> 8));
+        _link.Send((byte)frame);
+        _link.Send(data);
+        _link.Flush();
+    }
+
+    /// <summary>Reads the BIOS date word and version text (5747h GetMem on BFC00100h and BFC7FF00h).</summary>
+    public BiosInfo ReadBiosInfo(CancellationToken ct = default)
+    {
+        var date = GetMem(PsxBios.DateAddress, 4, null, ct);
+        var tail = GetMem(PsxBios.TailAddress, PsxBios.TailLength, null, ct);
+        return PsxBios.Identify(date, tail);
+    }
+
+    /// <summary>The whole BIOS (512 KB from BFC00000h, about a minute).</summary>
+    public byte[] ReadBios(IProgress<int>? progress = null, CancellationToken ct = default) =>
+        GetMem(PsxBios.Base, PsxBios.Size, progress, ct);
 
     public static ushort Sum16(ReadOnlySpan<byte> data)
     {

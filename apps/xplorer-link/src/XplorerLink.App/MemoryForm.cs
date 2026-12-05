@@ -359,7 +359,7 @@ internal sealed class MemoryForm : Form
 /// <summary>Cartridge information window.</summary>
 internal sealed class InfoForm : Form
 {
-    public InfoForm(CartInfo info, string port)
+    public InfoForm(CartInfo info, string port, BiosInfo? bios = null, string? biosError = null)
     {
         Text = "Cart Info";
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -382,6 +382,12 @@ internal sealed class InfoForm : Form
                 $"Date     : {info.Date}{Environment.NewLine}" +
                 $"Type     : {info.Type}{Environment.NewLine}" +
                 $"Version  : {info.Version}{Environment.NewLine}{Environment.NewLine}" +
+                (bios is not null
+                    ? $"PS1 BIOS : {bios.Version}{(bios.Region.Length > 0 ? $" {bios.Region}, {PsxBios.RegionName(bios.Region)}" : "")}{Environment.NewLine}" +
+                      $"BIOS date: {bios.TextDate}{(bios.TextDate != bios.Date ? $"  (BFC00100h says {bios.Date})" : "")}{Environment.NewLine}" +
+                      (bios.VersionText.Length > 0 ? $"BIOS text: {bios.VersionText}{Environment.NewLine}" : "") +
+                      Environment.NewLine
+                    : $"PS1 BIOS : {biosError ?? "not read"}{Environment.NewLine}{Environment.NewLine}") +
                 HexFormat.Format(info.Raw, info.Address),
         };
         var ok = new FireButton { Text = "OK", Location = new Point(538, 322), Width = 90, DialogResult = DialogResult.OK };

@@ -22,6 +22,8 @@ internal sealed class MainForm : Form
     private readonly FireButton _trainerButton = new() { Text = "Watch" };
     private readonly FireButton _memButton = new() { Text = "Mem Edit" };
     private readonly FireButton _infoButton = new() { Text = "Cart Info" };
+    private readonly FireButton _cardButton = new() { Text = "Mem Card" };
+    private readonly FireButton _biosButton = new() { Text = "Dump BIOS" };
 
     // trainer result list
     private readonly ListView _list = new()
@@ -70,6 +72,7 @@ internal sealed class MainForm : Form
     private MemoryForm? _memForm;
     private GrabForm? _grabForm;
     private WatchForm? _watchForm;
+    private MemoryCardForm? _cardForm;
     private bool _busy;
     private Task? _quietTask;     // a background read/write (Auto refresh, Live, locks) in progress
     private readonly System.Windows.Forms.Timer _lockTimer = new() { Interval = 200 };
@@ -116,10 +119,12 @@ internal sealed class MainForm : Form
         Place(_cartLabel, 330, 104);
         _cartLabel.ForeColor = Theme.Accent;
 
-        // tool row (as X-Link: Trainer, Mem Edit, Cart Info)
+        // tool row (as X-Link: Trainer, Mem Edit, Cart Info; Mem Card from the DOS X-Link)
         Place(_trainerButton, 18, 142);
         Place(_memButton, 140, 142);
         Place(_infoButton, 262, 142);
+        Place(_cardButton, 384, 142);
+        Place(_biosButton, 506, 142);
 
         // trainer results
         _list.SetBounds(18, 182, 624, 190);
@@ -178,6 +183,11 @@ internal sealed class MainForm : Form
         _infoButton.Click += (_, _) => ShowInfo();
         _memButton.Click += (_, _) => ShowMemory();
         _trainerButton.Click += (_, _) => ShowWatch();
+        _cardButton.Click += (_, _) => ShowMemoryCard();
+        _biosButton.Click += async (_, _) => await DumpBiosAsync();
+        _tips.SetToolTip(_biosButton, "Read the PS1 BIOS (512 KB) and save it as a .bin file, with its CRC-32 " +
+            "(checked against the BIOSes in the FreePSXBoot folder). For your own use only: the BIOS is Sony's.");
+        _tips.SetToolTip(_cardButton, "Memory Card Manager (as the DOS X-Link): list the saves on a memory card, export a save as .PSX or the whole card as .mcd (PS1 in the Xplorer menu)");
         WatchStore.Load();
         WatchStore.Changed += SyncLocks;
         _lockTimer.Tick += async (_, _) => await WriteLocksAsync();
@@ -297,11 +307,12 @@ internal sealed class MainForm : Form
         _refreshButton.Enabled = !_busy && !connected;
         _connectButton.Enabled = !_busy;
         _connectButton.Text = connected ? "Disconnect" : "Connect";
-        foreach (var b in new Control[] { _infoButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
+        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
             b.Enabled = !_busy && connected;
         _memButton.Enabled = true;               // the window itself also works offline
         _grabButton.Enabled = true;              // shows the last grab offline
         _trainerButton.Enabled = true;            // the list can be edited offline
+        _cardButton.Enabled = true;               // the window opens offline; reading needs a connection
         _beginButton.Enabled = !_busy && connected;
         _sizeBox.Enabled = !_busy;
         for (int i = 0; i < _searchButtons.Length; i++)
@@ -421,11 +432,12 @@ internal sealed class MainForm : Form
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         IProgress<int>? progress = null;
+        bool finished = false;      // Progress<T> posts: a late report must not pull a full bar back
         if (!quiet)
         {
             _progress.Value = 0;
             _progress.Maximum = Math.Max(1, total);
-            progress = new Progress<int>(n => _progress.Value = n);
+            progress = new Progress<int>(n => { if (!finished) _progress.Value = Math.Clamp(n, 0, _progress.Maximum); });
             SetStatus(what + "...");
         }
         _busy = true;
@@ -434,6 +446,9 @@ internal sealed class MainForm : Form
         {
             var done = await Task.Run(() => work(client, progress!, ct), ct);
             done();
+            // done: a full bar, also when a step was skipped (no card in a slot, few frames to write)
+            finished = true;
+            if (!quiet) _progress.Value = _progress.Maximum;
         }
         catch (OperationCanceledException e)
         {
@@ -456,10 +471,28 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void ShowInfo()
+    private async void ShowInfo()
     {
         if (_client?.Info is not { } info) return;
-        using var dlg = new InfoForm(info, _client.PortName);
+        string port = _client.PortName;
+        // the console's BIOS (for FreePSXBoot and the like): two short reads, in the menu or in a game
+        BiosInfo? bios = null;
+        string? biosError = null;
+        await RunAsync("Reading the PS1 BIOS version", (c, _, ct) =>
+        {
+            try
+            {
+                var b = c.ReadBiosInfo(ct);
+                AppLog.Write($"PS1 BIOS: {b} {b.VersionText}");
+                return () => bios = b;
+            }
+            catch (XplorerException e)
+            {
+                AppLog.Write($"PS1 BIOS: {e.Message}");
+                return () => biosError = e.Message;
+            }
+        });
+        using var dlg = new InfoForm(info, port, bios, biosError);
         dlg.ShowDialog(this);
     }
 
@@ -953,6 +986,18 @@ internal sealed class MainForm : Form
         SetStatus($"Added \"{cheat.Name}\" to {game.Name}. Use Upload Cheats to put it on the cartridge.");
     }
 
+    private void ShowMemoryCard()
+    {
+        if (_cardForm is { IsDisposed: false })
+        {
+            if (_cardForm.WindowState == FormWindowState.Minimized) _cardForm.WindowState = FormWindowState.Normal;
+            _cardForm.Activate();
+            return;
+        }
+        _cardForm = new MemoryCardForm(this);
+        _cardForm.Show(this);
+    }
+
     private void ShowWatch()
     {
         if (_watchForm is { IsDisposed: false })
@@ -1084,6 +1129,63 @@ internal sealed class MainForm : Form
         }
         _cheatForm = new CheatForm(this);
         _cheatForm.Show(this);
+    }
+
+    /// <summary>
+    /// Dump BIOS: reads BFC00000h-BFC7FFFFh (every block checked by the cartridge's checksum), takes the CRC-32
+    /// and looks it up in the FreePSXBoot folder's image names (a known good BIOS); then saves it as .bin.
+    /// </summary>
+    private async Task DumpBiosAsync()
+    {
+        byte[]? data = null;
+        BiosInfo? info = null;
+        await RunAsync("Reading the PS1 BIOS (512 KB)", (c, p, ct) =>
+        {
+            var i = c.ReadBiosInfo(ct);
+            var d = c.ReadBios(p, ct);
+            return () => { info = i; data = d; };
+        }, PsxBios.Size);
+        if (data is null || info is null) return;
+
+        uint crc = PsxBios.Crc32(data);
+        AppLog.Write($"PS1 BIOS dumped: {info} CRC-32 {crc:x8}");
+        string known;
+        string? folder = Settings.FreePsxBootFolder;
+        try
+        {
+            var match = folder is not null && Directory.Exists(folder) ? FreePsxBoot.Find(folder, crc).FirstOrDefault() : null;
+            known = match is not null
+                ? $"Known BIOS: the FreePSXBoot list has {match.BiosVersion} {match.Region} ({match.BiosDate}) with this CRC-32, so the dump is good."
+                : "This CRC-32 is not in the FreePSXBoot folder's list" + (folder is null ? " (no folder chosen yet)" : "") +
+                  ": the dump may still be good. Dump it again and compare the CRC-32 to be sure.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            known = $"The FreePSXBoot folder could not be read ({e.Message}).";
+        }
+        SetStatus($"PS1 BIOS {info.Version} {info.Region} read: CRC-32 {crc:x8}");
+
+        string name = $"ps1_bios_{info.Version}{info.Region}_{crc:x8}.bin";
+        if (MessageBox.Show(this,
+                $"PS1 BIOS: {info}{Environment.NewLine}{info.VersionText}{Environment.NewLine}" +
+                $"CRC-32: {crc:x8}{Environment.NewLine}{Environment.NewLine}{known}{Environment.NewLine}{Environment.NewLine}" +
+                "Save it as a file? (For your own use only, such as an emulator: the BIOS is Sony's.)",
+                "Dump BIOS", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+            return;
+        using var dlg = new SaveFileDialog
+        {
+            Title = "Save the PS1 BIOS",
+            Filter = "Binary file (*.bin)|*.bin|All files|*.*",
+            FileName = name,
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try { File.WriteAllBytes(dlg.FileName, data); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not save {dlg.FileName}: {e.Message}", "Dump BIOS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        SetStatus($"PS1 BIOS saved: {Path.GetFileName(dlg.FileName)} (CRC-32 {crc:x8})");
     }
 
     private void SaveRomDialog(byte[] rom)
