@@ -32,6 +32,17 @@ the console, so Xplorer Link always writes it too (the cartridge's own value, el
 thought to cause the slow loading of a 4.50 PRO; that turned out to be the "VMSF" marker, see Upload.) Lists that already have
 it are rebuilt byte for byte the same as FCD's; for the others only the header and the stream end change. Lists written by PS1 Cheat Rom Editor have no end code and keep FCD's old header sizes (seen on a 4.50 PRO: header 37821 bytes, stream 37841): the stream is read up to the end code or up to erased flash, a stale decoded size is accepted when erased flash follows, and an upload writes correct sizes and the end code again.
 
+**4.50 PRO firmware bug (England, 25-10-1999):** when a cheat is saved on the console, the firmware
+rewrites the compressed list from the second 256-byte flash page on, but never the first page (header
+and first bytes of the stream, 40400h-404FFh). A change that reaches those first bytes breaks the list:
+a new game (the firmware puts it at the top) or a cheat in one of the first games leaves the old first
+page in front of the new stream, and the menu then shows only the first few games. Found with chip dumps
+(read with a programmer); it happens with FCD's original list too, without Xplorer Link. Cheats added
+further down the list are saved correctly, and lists uploaded with Xplorer Link are written whole. 4.52
+PRO (05-11-1999) rewrites the first page with a new header; there, cheats added on the console and with
+Xplorer Link keep working (tested). The stale header sizes seen in some lists (and copied by PS1 Cheat
+Rom Editor) are probably left by this firmware: it never rewrites the header.
+
 | Feature | Command | State |
 |---|---|---|
 | Connect, cartridge info (1F023000h); Info also shows the PS1 BIOS (BCD date at BFC00100h, "System ROM Version x.y mm/dd/yy R" text near BFC7FF32h) | 5702h, 5747h | done; BIOS tested on hardware (3.0 E) |

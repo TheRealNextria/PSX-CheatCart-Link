@@ -800,12 +800,18 @@ internal sealed class MainForm : Form
             // Only the flash chip counts. Above it the 512 KB read sees no flash: on a 2.008 cartridge
             // the first byte of every 16 KB block from 60000h reads differently each time.
             int chipEnd = Math.Min(XplorerRom.ChipEnd(image), Math.Min(image.Length, back.Length));
-            var bad = Enumerable.Range(0, chipEnd).Where(i => back[i] != image[i]).ToList();
+            // The 3.x / 4.x firmware writes its own settings into the information block (+40h..+5Fh) at the
+            // first start after a burn; a fresh ROM dump has 00 there. Those bytes are not burn errors.
+            int info = XplorerRom.FindInfo(image);
+            bool FirmwareSettings(int i) => info >= 0 && i >= info + 0x40 && i < info + 0x60 && image[i] == 0;
+            var bad = Enumerable.Range(0, chipEnd).Where(i => back[i] != image[i] && !FirmwareSettings(i)).ToList();
+            int settings = Enumerable.Range(0, chipEnd).Count(i => back[i] != image[i] && FirmwareSettings(i));
             int outside = Enumerable.Range(chipEnd, Math.Min(image.Length, back.Length) - chipEnd).Count(i => back[i] != image[i]);
             int wrong = bad.Count;
             string where = string.Join(", ", bad.Take(8).Select(i => $"{i:X5}h"));
             AppLog.Write($"Upload check (chip 00000h..{chipEnd:X5}h): {wrong} wrong byte(s)" +
                          (wrong > 0 ? $" at {string.Join(", ", bad.Take(32).Select(i => $"{i:X5}h={back[i]:X2}/{image[i]:X2}"))}" : "") +
+                         (settings > 0 ? $"; {settings} settings byte(s) at {info + 0x40:X5}h written by the firmware (ignored)" : "") +
                          $"; {outside} different byte(s) above the chip (ignored)");
             if (wrong > 0)
                 File.WriteAllBytes(Path.Combine(Settings.BackupDir, $"rom_after_upload_{DateTime.Now:yyyyMMdd_HHmmss}.bin"), back);
