@@ -59,6 +59,7 @@ internal sealed class MainForm : Form
     private readonly FireButton _grabButton = new() { Text = "Grab" };
     private readonly FireButton _editCheatsButton = new() { Text = "Edit Cheats" };
     private readonly FireButton _uploadButton = new() { Text = "Upload Cheats" };
+    private readonly FireButton _restoreButton = new() { Text = "Restore ROM" };
     private readonly FireButton _downloadButton = new() { Text = "Download Cheats" };
     private readonly CheckBox _pauseBox = new() { Text = "Pause PSX", AutoSize = true, ForeColor = Theme.Text, BackColor = Color.Transparent };
 
@@ -155,6 +156,7 @@ internal sealed class MainForm : Form
         AddTo(control, _grabButton, 134, 26);
         AddTo(control, _editCheatsButton, 254, 26);
         AddTo(control, _uploadButton, 374, 26);
+        AddTo(control, _restoreButton, 374, 62);
         _downloadButton.Width = 120;
         AddTo(control, _downloadButton, 494, 26);
         AddTo(control, _pauseBox, 18, 66);
@@ -210,6 +212,9 @@ internal sealed class MainForm : Form
         _editCheatsButton.Click += (_, _) => ShowCheats();
         _uploadButton.Click += async (_, _) => await UploadCheatsAsync();
         _tips.SetToolTip(_uploadButton, "Write the cheat list from Edit Cheats to the cartridge (PS1 in the Xplorer menu). A ROM backup is made first.");
+        _restoreButton.Click += async (_, _) => await RestoreRomAsync();
+        _tips.SetToolTip(_restoreButton, "Burn a saved ROM backup (.bin, 512 KB) or a chip dump (256 / 384 KB) into the cartridge byte for byte, " +
+            "for example the one Upload Cheats made (PS1 in the Xplorer menu). A backup of the current ROM is made first.");
         _cancelButton.Click += (_, _) => _cts?.Cancel();
 
         // trainer search
@@ -307,7 +312,7 @@ internal sealed class MainForm : Form
         _refreshButton.Enabled = !_busy && !connected;
         _connectButton.Enabled = !_busy;
         _connectButton.Text = connected ? "Disconnect" : "Connect";
-        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton, _downloadButton, _uploadButton, _pauseBox })
+        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton, _downloadButton, _uploadButton, _restoreButton, _pauseBox })
             b.Enabled = !_busy && connected;
         _memButton.Enabled = true;               // the window itself also works offline
         _grabButton.Enabled = true;              // shows the last grab offline
@@ -626,10 +631,10 @@ internal sealed class MainForm : Form
             Status("Step 2/3: sending the new ROM (do not switch off)...");
             // a 256 KB chip (1.x / 2.00x) is burned with 256 KB, as the DOS X-Link does: with 512 KB the
             // cartridge answers "FF" and shows a purple screen
-            int burnLength = XplorerRom.ChipEnd(baseRom) == XplorerClient.SmallChip ? XplorerClient.SmallChip : XplorerClient.RomLength;
+            int burnLength = BurnLength(XplorerRom.ChipEnd(baseRom));
             AppLog.Write($"Upload: burning {burnLength / 1024} KB");
             var offset = new Progress<int>(n => p.Report(XplorerClient.RomLength + (int)((long)n * XplorerClient.RomLength / burnLength)));
-            var reply = c.BurnRom(image, offset, () => Status("Step 2/3: burning the flash (do not switch off)..."), ct, burnLength);
+            var reply = c.BurnRom(XplorerRom.ForBurn(image), offset, () => Status("Step 2/3: burning the flash (do not switch off)..."), ct, burnLength);
             return () => burned = (image, backup, reply);
         }, 2 * XplorerClient.RomLength);
 
@@ -656,8 +661,131 @@ internal sealed class MainForm : Form
         await CheckUploadAsync(b.Image, b.Backup, b.Reply);
     }
 
-    /// <summary>After an upload and a PS1 reset: connect again, read the whole ROM and compare.</summary>
-    private async Task CheckUploadAsync(byte[] image, string backup, string reply)
+    /// <summary>
+    /// Bytes to burn: only the chip the PS1 sees. 256 KB chips (1.x / 2.00x) answer "FF" with 512 KB;
+    /// on an FX cartridge (384 KB visible of a 512 KB AT29C040A) a 512 KB burn wipes the "VMSF" marker
+    /// at the top of the chip that the 4.50 PRO needs.
+    /// </summary>
+    private static int BurnLength(int chipEnd) => chipEnd switch
+    {
+        XplorerClient.SmallChip => XplorerClient.SmallChip,
+        XplorerClient.FxChip => XplorerClient.FxChip,
+        _ => XplorerClient.RomLength,
+    };
+
+    /// <summary>
+    /// Restore ROM: burn a saved 512 KB ROM backup back into the flash, byte for byte (no cheat list rebuild),
+    /// with the same steps as Upload Cheats: back up the current ROM, burn, reset, read back and compare.
+    /// </summary>
+    private async Task RestoreRomAsync()
+    {
+        var nl = Environment.NewLine;
+        Directory.CreateDirectory(Settings.BackupDir);
+        using var open = new OpenFileDialog
+        {
+            Title = "Restore ROM: pick a ROM backup or ROM dump",
+            Filter = "ROM file (*.bin; *.rom)|*.bin;*.rom|All files (*.*)|*.*",
+            InitialDirectory = Settings.BackupDir,
+        };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+
+        byte[] file;
+        try { file = File.ReadAllBytes(open.FileName); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Cannot read the file:{nl}{e.Message}", "Restore ROM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        // a 512 KB backup from Xplorer Link, or a dump of the chip itself (256 KB or 384 KB)
+        if (XplorerRom.ToFullImage(file) is not { } image)
+        {
+            MessageBox.Show(this, $"This is not an Xplorer ROM file: it has {file.Length:N0} bytes. A ROM backup from " +
+                                  $"Xplorer Link has 512 KB, a chip dump 256 KB or 384 KB.",
+                "Restore ROM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        int info = XplorerRom.FindInfo(image);
+        if (info < 0)
+        {
+            MessageBox.Show(this, "No Xplorer information block found in this file: it does not look like an Xplorer ROM. Not restoring.",
+                "Restore ROM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string fileRelease = CartInfo.Parse(image.AsSpan(info, XplorerClient.InfoLength).ToArray()).Release ?? "unknown release";
+        string listText;
+        try
+        {
+            var l = CheatList.FromRom(image);
+            listText = $"{l.Games.Count} games, {l.CheatCount} cheats, {l.CodeCount} codes";
+        }
+        catch (XplorerException) { listText = "no readable cheat list"; }
+
+        string cartRelease = _client?.Info?.Release ?? "unknown";
+        bool otherRelease = !string.Equals(cartRelease, fileRelease, StringComparison.Ordinal);
+        if (MessageBox.Show(this,
+                $"Burn this ROM backup into the cartridge?{nl}{nl}" +
+                $"{Path.GetFileName(open.FileName)} ({file.Length / 1024} KB){nl}{fileRelease}, {listText}{nl}{nl}" +
+                (otherRelease
+                    ? $"WARNING: the cartridge reports \"{cartRelease}\", the file is \"{fileRelease}\". " +
+                      $"Only restore a backup of this cartridge.{nl}{nl}"
+                    : "") +
+                $"1. The current ROM is read and saved as a backup (about 1 minute).{nl}" +
+                $"2. The file is sent and burned into the flash, byte for byte.{nl}" +
+                $"3. You press RESET on the PS1, then the whole ROM is read back to check it.{nl}{nl}" +
+                $"The PS1 must be in the Xplorer main menu. Do NOT switch the PS1 off and do NOT unplug the adapter " +
+                $"until the app says the flash is burned.",
+                "Restore ROM", MessageBoxButtons.OKCancel, otherRelease ? MessageBoxIcon.Error : MessageBoxIcon.Warning,
+                otherRelease ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.OK)
+            return;
+
+        (string Backup, string Reply)? burned = null;
+        await RunAsync("Restoring ROM", (c, p, ct) =>
+        {
+            void Status(string s) => BeginInvoke(() => SetStatus(s));
+            if (c.GetState(ct) != CartState.Menu)
+                throw new XplorerException("The PS1 is not in the Xplorer menu. Go to the Xplorer main menu and try again.");
+
+            Status("Step 1/3: reading the current ROM for the backup...");
+            var current = c.GetMem(XplorerClient.RomAddress, XplorerClient.RomLength, p, ct);
+            var backup = Path.Combine(Settings.BackupDir, $"rom_before_restore_{DateTime.Now:yyyyMMdd_HHmmss}.bin");
+            File.WriteAllBytes(backup, current);
+
+            // the file must be for the same flash chip (256 KB chips mirror at 40000h, the FX carts have 384 KB)
+            int chipEnd = XplorerRom.ChipEnd(current);
+            if (XplorerRom.ChipEnd(image) != chipEnd)
+                throw new XplorerException($"The file is for another flash size (chip end {XplorerRom.ChipEnd(image):X5}h, " +
+                                           $"this cartridge {chipEnd:X5}h). Not restoring.");
+            AppLog.Write($"Restore: {Path.GetFileName(open.FileName)} ({fileRelease}) to {c.Info?.Release}, " +
+                         $"chip end {chipEnd:X5}h, backup {Path.GetFileName(backup)}");
+            if (image.AsSpan(0, chipEnd).SequenceEqual(current.AsSpan(0, chipEnd)))
+                return () => SetStatus("The cartridge already has exactly this ROM: nothing to restore.");
+
+            Status("Step 2/3: sending the ROM (do not switch off)...");
+            int burnLength = BurnLength(chipEnd);
+            AppLog.Write($"Restore: burning {burnLength / 1024} KB");
+            var offset = new Progress<int>(n => p.Report(XplorerClient.RomLength + (int)((long)n * XplorerClient.RomLength / burnLength)));
+            var reply = c.BurnRom(XplorerRom.ForBurn(image), offset, () => Status("Step 2/3: burning the flash (do not switch off)..."), ct, burnLength);
+            return () => burned = (backup, reply);
+        }, 2 * XplorerClient.RomLength);
+
+        if (burned is not { } b) return;
+        SetDisconnected("Not connected (reset the PS1)");
+        UpdateUi();
+        SetStatus($"Burn finished (cartridge replied {b.Reply}). Press RESET on the PS1.");
+        if (MessageBox.Show(this,
+                $"The flash has been burned (the cartridge replied \"{b.Reply}\").{nl}{nl}" +
+                $"Step 3/3: press RESET on the PS1 and wait for the Xplorer main menu. Then click OK: " +
+                $"the whole ROM is read back to check it (about 1 minute).",
+                "Restore ROM", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+        {
+            SetStatus("Restore not checked yet. Connect and use Download Cheats to check the list.");
+            return;
+        }
+        await CheckUploadAsync(image, b.Backup, b.Reply, "Restore ROM");
+    }
+
+    /// <summary>After an upload (or a restore) and a PS1 reset: connect again, read the whole ROM and compare.</summary>
+    private async Task CheckUploadAsync(byte[] image, string backup, string reply, string title = "Upload Cheats")
     {
         var nl = Environment.NewLine;
         await ToggleConnectAsync();
@@ -685,22 +813,23 @@ internal sealed class MainForm : Form
             {
                 if (wrong == 0)
                 {
-                    CheatStore.SetDownloaded(CheatList.FromRom(image), image);
-                    SetStatus($"Upload done and checked: the ROM is exactly right. Backup: {Path.GetFileName(backup)}");
+                    try { CheatStore.SetDownloaded(CheatList.FromRom(image), image); }
+                    catch (XplorerException) { }       // a restored ROM without a readable list
+                    SetStatus($"{title}: done and checked, the ROM is exactly right. Backup: {Path.GetFileName(backup)}");
                     MessageBox.Show(this,
-                        "The cheat list is on the cartridge and the whole ROM has been checked: it is exactly right." +
+                        (title == "Upload Cheats" ? "The cheat list is on the cartridge and the whole ROM has been checked: it is exactly right." : "The ROM is restored and the whole ROM has been checked: it is exactly right.") +
                         (reply == "OF" ? "" : $"{nl}(The cartridge replied \"{reply}\", but the flash is correct.)") +
                         $"{nl}{nl}Backup of the old ROM:{nl}{backup}",
-                        "Upload Cheats", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        title, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
-                    SetStatus($"Upload FAILED: {wrong} bytes in the flash are wrong (reply {reply}).");
+                    SetStatus($"{title} FAILED: {wrong} bytes in the flash are wrong (reply {reply}).");
                     MessageBox.Show(this,
                         $"The check found {wrong} wrong bytes in the flash (reply \"{reply}\"), at {where}" +
                         $"{(wrong > 8 ? ", ..." : "")}.{nl}{nl}Details are in {Settings.LogFile}.{nl}{nl}" +
-                        $"Do NOT switch the PS1 off. Try Upload Cheats again; the backup of the old ROM is:{nl}{backup}",
-                        "Upload Cheats", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        $"Do NOT switch the PS1 off. Try {title} again; the backup of the old ROM is:{nl}{backup}",
+                        title, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
         }, XplorerClient.RomLength);

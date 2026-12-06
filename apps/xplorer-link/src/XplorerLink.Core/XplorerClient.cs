@@ -85,6 +85,14 @@ public sealed class XplorerClient : IDisposable
     public const uint SmallBurnBuffer = 0x80040000;
     public const int SmallChip = 0x40000;
 
+    /// <summary>
+    /// The visible part of an FX cartridge's AT29C040A (512 KB chip): 384 KB, burned from <see cref="BurnBuffer"/>.
+    /// The top 128 KB is not visible to the PS1 but holds "VMSF" + 4 zero bytes at 7FFF8h, which the 4.50 PRO
+    /// needs (without it the list loads slowly and the menu shows "0% used"). A 512 KB burn overwrites it;
+    /// a 384 KB burn leaves it alone (as Unirom does).
+    /// </summary>
+    public const int FxChip = 0x60000;
+
     private readonly LptUsbLink _link;
     private bool _newer;
 
@@ -281,12 +289,13 @@ public sealed class XplorerClient : IDisposable
     /// </returns>
     /// <param name="length">
     /// bytes to burn from the start of the image: <see cref="RomLength"/> (as X-Link 95), or
-    /// <see cref="SmallChip"/> for a 256 KB chip (as the DOS X-Link, buffer <see cref="SmallBurnBuffer"/>)
+    /// <see cref="SmallChip"/> for a 256 KB chip (as the DOS X-Link, buffer <see cref="SmallBurnBuffer"/>),
+    /// or <see cref="FxChip"/> for an FX cartridge (384 KB, buffer <see cref="BurnBuffer"/>)
     /// </param>
     public string BurnRom(byte[] image, IProgress<int>? sending, Action? burning, CancellationToken ct, int length = RomLength)
     {
         if (image.Length != RomLength) throw new ArgumentException("The ROM image must be 512 KB.", nameof(image));
-        if (length != RomLength && length != SmallChip) throw new ArgumentOutOfRangeException(nameof(length));
+        if (length != RomLength && length != SmallChip && length != FxChip) throw new ArgumentOutOfRangeException(nameof(length));
         image = image[..length];
         Command(CmdBurn);
         _link.Send32(length == SmallChip ? SmallBurnBuffer : BurnBuffer);

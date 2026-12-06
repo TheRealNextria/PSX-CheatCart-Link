@@ -292,14 +292,19 @@ public sealed class CheatList
         {
             // 3.x / 4.x: the compressed block is the last thing in the flash; it may run up to the chip end
             // the header's size may be stale (lists from other tools): take the stream's real end when it is further
-            XplorerRom.Decompress(baseRom, areaStart, out int streamEnd);
+            var decoded = XplorerRom.Decompress(baseRom, areaStart, out int streamEnd);
             int packedEnd = Math.Max(areaStart + 8 + BitConverter.ToInt32(baseRom, areaStart), streamEnd);
             areaEnd = chipEnd;
             for (int i = Math.Min(packedEnd + 0x100, areaEnd); i < areaEnd; i++)
                 if (baseRom[i] != 0xFF)
                     throw new XplorerException(
                         $"Unexpected data at 1F{i:X6}h after the compressed cheat list ({old.Release}); not uploading.");
-            bytes = XplorerRom.Compress(list.ToRomBytes(old.UsesWordCodes));
+            // one byte after the list's 4 FF bytes, as many of FCD's lists and the 4.50 firmware itself have it.
+            // The cartridge's own byte is kept;
+            // a list without one (an older upload of this app) gets 00h, as the firmware writes it.
+            int oldEnd = old.ToRomBytes(old.UsesWordCodes).Length + 4;
+            byte extra = decoded is not null && decoded.Length > oldEnd ? decoded[oldEnd] : (byte)0;
+            bytes = XplorerRom.Compress(list.ToRomBytes(old.UsesWordCodes), extra);
         }
         else
         {

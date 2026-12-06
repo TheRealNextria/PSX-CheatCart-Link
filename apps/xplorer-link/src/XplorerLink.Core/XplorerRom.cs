@@ -126,12 +126,15 @@ public static class XplorerRom
     /// Builds a compressed list block exactly like FCD's tool: the list, 4 FF bytes, LZW (dictionary up to
     /// 3FFEh, no reset), end code 3FFFh, the last byte filled with 0 bits, one 00 byte; the header holds
     /// the compressed and the decoded size. Checked against 21 FX / LIT ROMs: byte for byte the same.
+    /// <paramref name="extra"/>: one byte more after the 4 FF bytes (not counted in the header's decoded size),
+    /// as in many of FCD's lists and as the 4.50 firmware writes it itself when a cheat is added on the console.
     /// </summary>
-    public static byte[] Compress(byte[] list)
+    public static byte[] Compress(byte[] list, byte? extra = null)
     {
-        var data = new byte[list.Length + 4];
+        var data = new byte[list.Length + 4 + (extra is null ? 0 : 1)];
         list.CopyTo(data, 0);
-        data.AsSpan(list.Length).Fill(0xFF);
+        data.AsSpan(list.Length, 4).Fill(0xFF);
+        if (extra is byte x) data[^1] = x;
 
         var dict = new Dictionary<int, int>();             // (prefix code << 8 | byte) -> code
         var codes = new List<int>(data.Length);
@@ -166,7 +169,7 @@ public static class XplorerRom
 
         var block = new byte[8 + packed.Count];
         BitConverter.TryWriteBytes(block.AsSpan(0), packed.Count);
-        BitConverter.TryWriteBytes(block.AsSpan(4), data.Length);
+        BitConverter.TryWriteBytes(block.AsSpan(4), list.Length + 4);
         packed.CopyTo(block, 8);
         return block;
     }
@@ -179,6 +182,41 @@ public static class XplorerRom
     {
         if (rom.Length >= 0x40100 && rom.AsSpan(0x40000, 0x100).SequenceEqual(rom.AsSpan(0, 0x100))) return 0x40000;
         return Math.Min(rom.Length, 0x60000);
+    }
+
+    /// <summary>
+    /// A ROM file as the 512 KB the cartridge reads: a 512 KB backup stays as it is; a chip-sized dump
+    /// (256 KB: 1.x / 2.00x / LIT, 384 KB: FX) is filled up the way a 512 KB read shows it (a 256 KB chip
+    /// again from 40000h, above a 384 KB chip FFh), so <see cref="ChipEnd"/> sees the same chip size.
+    /// Returns null for other sizes.
+    /// </summary>
+    public static byte[]? ToFullImage(byte[] file)
+    {
+        const int full = 0x80000;
+        switch (file.Length)
+        {
+            case full: return file;
+            case 0x40000: return [.. file, .. file];
+            case 0x60000:
+                var image = new byte[full];
+                Array.Fill(image, (byte)0xFF);
+                file.CopyTo(image, 0);
+                return image;
+            default: return null;
+        }
+    }
+
+    /// <summary>
+    /// The 512 KB to send for a burn: the image with FFh above the flash chip. A read shows filler there
+    /// (no flash; on a 4.50 PRO "FF 00 FE FF..."); sent back in a 512 KB burn, the cartridge answers "FF" and
+    /// shows a purple screen. With FFh it answers "OF". (FX cartridges are now burned with 384 KB only.)
+    /// </summary>
+    public static byte[] ForBurn(byte[] image)
+    {
+        var burn = (byte[])image.Clone();
+        int chipEnd = ChipEnd(image);
+        burn.AsSpan(chipEnd).Fill(0xFF);
+        return burn;
     }
 
     /// <summary>The major release number in "release 2.19 PRO" / "rel 3.3 petitPRO", or 0.</summary>

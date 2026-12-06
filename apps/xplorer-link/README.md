@@ -15,7 +15,7 @@ Supported cartridge firmware (checked against 45 ROM dumps, Xplorer / Xploder / 
 | 1.09x, 1.97 (V1) | 1F023000h (1.091: 1F01F000h) | yes | yes |
 | 2.00x (V2) | 1F025000h | yes | yes |
 | 2.1x, 2.2x (PRO) | 1F02B000h | yes | yes |
-| 3.x, 4.x (FX, LIT, petitPRO, DX) | compressed (LZW) | yes | yes, not yet tested on hardware |
+| 3.x, 4.x (FX, LIT, petitPRO, DX) | compressed (LZW) | yes | yes; 4.50 PRO (England): uploads loaded slowly ("0% used") because a 512 KB burn wiped the "VMSF" marker at the top of the chip; now 384 KB, tested on hardware |
 
 The app finds the information block ("(C) 1997… FCD … release …") and follows its pointer to the
 list, so no addresses per release are needed. Names may use the firmware's word codes 01h..07h
@@ -26,8 +26,11 @@ byte for byte the same.
 Compressed lists (3.x / 4.x): header with the compressed and the decoded size (32 bit LE each), then
 14-bit LZW codes, MSB first; the dictionary holds codes 256..3FFEh and is not reset, 3FFFh ends the
 stream, then the last byte is filled with 0 bits and one 00 byte follows. The decoded data is the
-list plus 4 FF bytes. Xplorer Link compresses exactly like this; for 20 of the 21 FX / LIT ROM dumps
-the result is byte for byte the same as FCD's own (the 21st differs only in that final padding byte). Lists written by PS1 Cheat Rom Editor have no end code and keep FCD's old header sizes (seen on a 4.50 PRO: header 37821 bytes, stream 37841): the stream is read up to the end code or up to erased flash, a stale decoded size is accepted when erased flash follows, and an upload writes correct sizes and the end code again.
+list plus 4 FF bytes, and in many of FCD's lists one byte more (00h, once FFh) that the header's decoded
+size does not count. The 4.50 PRO (England) firmware writes that byte itself when a cheat is added on
+the console, so Xplorer Link always writes it too (the cartridge's own value, else 00h). (It was first
+thought to cause the slow loading of a 4.50 PRO; that turned out to be the "VMSF" marker, see Upload.) Lists that already have
+it are rebuilt byte for byte the same as FCD's; for the others only the header and the stream end change. Lists written by PS1 Cheat Rom Editor have no end code and keep FCD's old header sizes (seen on a 4.50 PRO: header 37821 bytes, stream 37841): the stream is read up to the end code or up to erased flash, a stale decoded size is accepted when erased flash follows, and an upload writes correct sizes and the end code again.
 
 | Feature | Command | State |
 |---|---|---|
@@ -41,7 +44,8 @@ the result is byte for byte the same as FCD's own (the 21st differs only in that
 | Download the cheat list (X-Link `@Parse FCD` text file) | 5747h | done |
 | Trainer (search for changing values; the state is saved in %APPDATA%\XplorerLink\search.bin and can be resumed) | 5754h | done |
 | Cheat list editor (kept in %APPDATA%\XplorerLink\cheats.txt) | – | done |
-| Upload a cheat list (burned by the cartridge; backup + read-back check). 512 KB ROM to 80080000h as X-Link 95; a 256 KB chip (1.x / 2.00x) gets 256 KB to 80040000h as the DOS X-Link, else it answers "FF" and shows a purple screen (with 256 KB: "OF", green screen, tested on 2.008) | 5755h | done, test with care |
+| Upload a cheat list (burned by the cartridge; backup + read-back check). FX cartridges (3.x / 4.x PRO, AT29C040A, 512 KB chip of which the PS1 sees 384 KB): 384 KB to 80080000h, so the hidden top 128 KB stays as it is. It holds "VMSF" + 4 zero bytes at 7FFF8h; without them a 4.50 PRO loads its list slowly and shows "0% used" (found with a programmer: the same 4.50 image works with the marker and not without). A 512 KB burn, as X-Link 95 does, overwrites that marker. 384 KB burn tested on a 4.50 PRO: "OF", ROM checked, list loads fast with the right percentage; a 256 KB chip (1.x / 2.00x) gets 256 KB to 80040000h as the DOS X-Link, else it answers "FF" and shows a purple screen (with 256 KB: "OF", green screen, tested on 2.008) | 5755h | done, test with care |
+| Restore ROM: burn a saved 512 KB ROM backup (for example `rom_before_upload_*.bin`) or a chip dump (256 KB, filled up as a mirror; 384 KB, filled up with FFh) byte for byte, with the same steps as an upload (backup of the current ROM, burn, reset, read-back check); refuses a file without an Xplorer information block or for another flash size, warns when the release differs | 5755h | done; not yet tested on hardware |
 | Write memory (Mem Edit, double-click a byte, Set Value in the search list) | 5753h SetMem | done |
 | Watch list (named addresses per game, live values; kept in %APPDATA%\XplorerLink\watch.txt) | 5754h | done |
 | Lock Value: the PC writes a value again 5 times a second (a trainer without uploading) | 5753h | done |
