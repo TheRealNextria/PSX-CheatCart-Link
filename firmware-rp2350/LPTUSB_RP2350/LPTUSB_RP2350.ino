@@ -63,6 +63,11 @@ const int8_t PIN_AUTOFD = NC; // DB25 pin 14
 const int8_t PIN_INIT   = NC; // DB25 pin 16
 const int8_t PIN_SELIN  = 20; // DB25 pin 17
 
+// On-board LED: lights while commands arrive over USB and during a transfer,
+// like the RX/TX LEDs of the Pro Micro. NC = no LED.
+const int8_t PIN_ACT_LED = 25;
+const uint8_t LED_HOLD_MS = 50; // stays on this long after the last byte
+
 // Level reported for status lines that are NC (open pin with pull-up = 1)
 const uint8_t NC_LEVEL_ACK   = 1;
 const uint8_t NC_LEVEL_BUSY  = 1;
@@ -637,6 +642,35 @@ static void commsExchange(uint8_t b, uint8_t tmo) {
   Serial.write(out, 4);
 }
 
+static bool ledLit;
+static uint32_t ledSince;
+
+static void ledInit() {
+#ifndef LPTUSB_SIM
+  if (PIN_ACT_LED == NC) return;
+  gpio_init(PIN_ACT_LED);
+  gpio_set_dir(PIN_ACT_LED, true);
+  gpio_put(PIN_ACT_LED, 0);
+#endif
+}
+
+static inline void ledActivity() {
+  ledSince = millis();
+  if (ledLit) return;
+  ledLit = true;
+#ifndef LPTUSB_SIM
+  if (PIN_ACT_LED != NC) gpio_put(PIN_ACT_LED, 1);
+#endif
+}
+
+static inline void ledIdle() {
+  if (!ledLit || millis() - ledSince < LED_HOLD_MS) return;
+  ledLit = false;
+#ifndef LPTUSB_SIM
+  if (PIN_ACT_LED != NC) gpio_put(PIN_ACT_LED, 0);
+#endif
+}
+
 static int waitByte() {
   uint32_t t = millis();
   while (!Serial.available()) {
@@ -648,12 +682,15 @@ static int waitByte() {
 void setup() {
   initPins();
   resetState();
+  ledInit();
   Serial.begin(115200);        // baud rate does not matter over USB, but NOT 1200 (= bootloader)
 }
 
 void loop() {
+  ledIdle();
   while (Serial.available()) {
     int c = Serial.read();
+    ledActivity();             // on for the whole command, off LED_HOLD_MS after the last one
     if (commsActive && c != 'C' && c != '?' && c != 0x1B)
       commsLeave();            // every other command uses the normal pins
     switch (c) {

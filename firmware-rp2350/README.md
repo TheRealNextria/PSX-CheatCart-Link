@@ -43,6 +43,10 @@ Other pins: change the pin table at the top of `LPTUSB_RP2350.ino`, and never
 use GP26–GP29 for a status line or SELECT IN (ADC pins, not 5 V tolerant), nor
 GP25 (on-board LED).
 
+The on-board LED (GP25) shows activity like the Pro Micro's RX/TX LEDs: it
+lights while commands arrive and during a transfer, and goes out 50 ms after
+the last one (`PIN_ACT_LED`, `LED_HOLD_MS`).
+
 ### 3.3 V and 5 V
 
 - **PC → cartridge (data, SELECT IN):** the RP2350 drives 3.3 V. That is a valid
