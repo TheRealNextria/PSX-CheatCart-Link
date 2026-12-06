@@ -107,10 +107,16 @@ drive (firmware command `C`). The protocol is in `GameShark2Client` and
   reset it) with the switch on; at power-on the cartridge answers `W` with `R`,
   then `B` -> `W` opens its update link. Shark Link loads a small program into
   RAM (`X`), which reads the 256 KB ROM and writes flash pages. The whole ROM
-  is kept in `%APPDATA%\SharkLinkackups` (`gs2_rom_*.bin`) first. An upload
+  is kept in `%APPDATA%\SharkLink\backups` (`gs2_rom_*.bin`) first. An upload
   writes only the changed 128-byte pages of the list area (2C000h-3B000h on
   2.0-2.2, 24000h-39000h on 2.3 / 2.4), reads them back and compares. `U`
   (erase both chips) is never used. Disconnect restarts the PS1 to the menu.
+- **When a game runs**, no reset is needed: Shark Link writes the same program
+  into RAM through the cheat engine (9), sets the saved return address to it
+  (14, register 28 = ra, uncached A0100000h) and leaves (13). The game stops;
+  the program's `Q` restarts the PS1.
+- **Dump BIOS** reads the BIOS at 1FC00000h (see the Equalizer below). A memory
+  read block with a wrong sum is read again (3 tries).
 - **Mem Card**: while the window is open the GameShark shows its memory card
   screen ("PC in control", main menu 5, 1). It lists title and size per save;
   the file name comes only with the save's data, so Read Card reads every save
