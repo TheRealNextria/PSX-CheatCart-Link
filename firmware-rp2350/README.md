@@ -1,0 +1,97 @@
+# LPTUSB firmware for the Waveshare RP2350-Plus
+
+A port of `firmware/LPTUSB/LPTUSB.ino` (Pro Micro) to the Waveshare RP2350-Plus.
+Same serial protocol, same ID (`LPTUSB7`), so Shark Link, Xplorer Link and the
+legacy GSPro / GSCC / X-Link 95 shims work unchanged: they find the adapter by
+sending `?` to every COM port, so the different USB ID does not matter.
+
+**Status:** tested with a GameShark Pro 3.2 and Shark Link: connecting and
+downloading the code list (58880 bytes in 2.0 s, checksum OK) work, with the
+adapter found automatically. Xplorer, uploading and the memory functions are
+not yet tested on this board.
+
+## Wiring
+
+Like the Pro Micro adapter: every signal line goes through a **330 Ω resistor**,
+GND is connected directly. No level shifter.
+
+| DB25 pin | Signal | Direction | RP2350-Plus |
+|---|---|---|---|
+| 2 | D0 | PC → cartridge | GP15 |
+| 3 | D1 | PC → cartridge | GP14 |
+| 4 | D2 | PC → cartridge | GP13 |
+| 5 | D3 | PC → cartridge | GP12 |
+| 6 | D4 (flag) | PC → cartridge | GP11 |
+| 7 | D5 | PC → cartridge | GP10 (Xplorer only) |
+| 8 | D6 | PC → cartridge | GP9 (Xplorer only) |
+| 9 | D7 | PC → cartridge | GP8 (Xplorer only) |
+| 10 | ACK | cartridge → PC | GP7 |
+| 11 | BUSY | cartridge → PC | GP6 |
+| 12 | PE | cartridge → PC | GP5 |
+| 13 | SLCT | cartridge → PC | GP4 |
+| 15 | ERROR (flag) | cartridge → PC | GP21 |
+| 17 | SELECT IN | PC → cartridge | GP20 (Xplorer only) |
+| 18–25 | GND | | GND (no resistor) |
+
+This follows the adapter PCB: the board lies upside down next to the DB25, so
+the column with DB25 pins 1–13 runs along GP15…GP0 (bottom to top) and the
+column with pins 25–14 along GP16…VBUS. DB25 pins 1, 14 and 16 are not needed.
+Other pins: change the pin table at the top of `LPTUSB_RP2350.ino`, and never
+use GP26–GP29 for a status line or SELECT IN (ADC pins, not 5 V tolerant), nor
+GP25 (on-board LED).
+
+### 3.3 V and 5 V
+
+- **PC → cartridge (data, SELECT IN):** the RP2350 drives 3.3 V. That is a valid
+  "high" for TTL / HCT inputs (≥ 2.0 V). If a cartridge has CMOS (HC) inputs it
+  may need ~3.5 V; then a 74HCT245 / 74HCT541 on 5 V for the outputs fixes it.
+  This is the first thing to check on hardware.
+- **Cartridge → PC (status lines):** the cartridge drives 5 V into the RP2350.
+  RP2350 GPIOs are 5 V tolerant **only while the board is powered** (IOVDD on),
+  and the 5 V rating is specified for the **A4 stepping** (check the marking on
+  the chip). The 330 Ω resistor limits the current. So: **plug the adapter into
+  USB before switching the console on, and switch the console off before
+  unplugging the adapter.**
+- In bidirectional mode (control bit 5, only used by `tools/lpttest.ps1`) the
+  data pins become inputs with pull-ups, the same as on the Pro Micro.
+
+### Short ACK pulses (Comms Link / Equalizer / V2)
+
+The Pro Micro PCB catches ACK pulses shorter than 1 µs with a 74HC74. The
+RP2350's GPIO edge detectors latch such pulses in hardware (IO_BANK0 INTR, also
+with the interrupt disabled), so no flip-flop is needed. The firmware has
+`ackEdges()` / `ackEdgesClear()` for this, but no LPTUSB7 command uses them yet.
+
+## Timing
+
+The GameShark needs the Pro Micro's slow pin access (see PROTOCOL.md, "Timing").
+The RP2350 is much faster, so the Datel path (`X`, `B`, `S`) pauses on purpose:
+`DATEL_PIN_US` (3 µs) after every data pin it changes, one pin at a time in the
+order D0..D7 so the flag on D4 comes last, and `DATEL_SETTLE_US` (2 µs) between
+seeing ERROR go high and reading the nibble. The Xplorer path (`x`, `y`, `t`)
+sets all data pins at once.
+
+## Building
+
+In Linux or WSL, with arduino-cli and the Arduino-Pico core:
+
+```
+arduino-cli core install rp2040:rp2040 --additional-urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+sh firmware-rp2350/build.sh      # writes firmware-rp2350/LPTUSB_RP2350.uf2
+```
+
+Board: `rp2040:rp2040:waveshare_rp2350_plus` (4 MB flash setting; also runs on
+the 16 MB version).
+
+Offline test (emulated GPIO, fake GameShark and Xplorer):
+
+```
+g++ -std=c++17 -O1 -o /tmp/sim2350 tests/sim_firmware_rp2350.cpp && /tmp/sim2350
+```
+
+## Flashing
+
+Hold **BOOT**, plug in USB (or press RESET while holding BOOT), and copy
+`LPTUSB_RP2350.uf2` to the `RP2350` drive that appears. Like the Pro Micro,
+opening the COM port at 1200 baud restarts it into the bootloader, so the apps
+use 115200.
