@@ -50,6 +50,30 @@ internal static class Settings
         }
     }
 
+    private static string CartTypeFile => Path.Combine(Dir, "carttype.txt");
+
+    /// <summary>The cartridge type chosen next to Connect ("Pro 3.x" or "2.0 – 2.4").</summary>
+    public static string? CartType
+    {
+        get
+        {
+            try { return File.Exists(CartTypeFile) ? File.ReadAllText(CartTypeFile).Trim() : null; }
+            catch { return null; }
+        }
+        set
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(CartTypeFile, value ?? "");
+            }
+            catch
+            {
+                // not important
+            }
+        }
+    }
+
     public static string? LastPort
     {
         get

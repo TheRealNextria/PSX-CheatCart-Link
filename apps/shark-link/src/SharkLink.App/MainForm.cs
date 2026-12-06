@@ -7,15 +7,18 @@ namespace SharkLink.App;
 /// Main window, laid out like Xplorer Link: tool buttons on top, the search result list in the
 /// middle, "Search Operation" and "Control" groups below. Built in code (no designer file).
 /// </summary>
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private const string AutoPort = "Auto";
 
     private readonly Panel _header = new() { BackColor = Color.Transparent };
     private readonly ComboBox _portBox = Combo(90);
     private readonly FireButton _refreshButton = new() { Text = "↻", Width = 32 };
-    private readonly FireButton _connectButton = new() { Text = "Connect" };
+    private readonly FireButton _connectButton = new() { Text = "Connect", Width = 96 };
+    private readonly ComboBox _cartBox = Combo(100);
     private readonly Label _cartLabel = Lbl("Not connected");
+    private const string CartPro = "Pro 3.x";
+    private const string Cart2x = "2.0 – 2.4";
 
     // tool row
     private readonly FireButton _memButton = new() { Text = "Memory" };
@@ -64,7 +67,9 @@ internal sealed class MainForm : Form
     private readonly Label _status = Lbl("Ready");
     private readonly ToolTip _tips = new();
 
-    private GameSharkClient? _client;
+    private Cartridge? _client;
+    private GameShark2Session? _gs2;   // GameShark 2.0 - 2.4 (boot update link, the console waits)
+    private byte[]? _gs2Rom;           // its ROM, read when connecting
     private CancellationTokenSource? _cts;
     private MemoryForm? _memForm;
     private MemoryCardForm? _cardForm;
@@ -81,6 +86,9 @@ internal sealed class MainForm : Form
 
     public bool Busy => _busy;
     public bool Connected => _client is not null;
+
+    /// <summary>The connected cartridge (for what it can do; use <see cref="RunAsync"/> to talk to it).</summary>
+    public Cartridge? Client => _client;
 
     public MainForm()
     {
@@ -109,8 +117,15 @@ internal sealed class MainForm : Form
         Place(Lbl("Adapter:"), 18, 104);
         Place(_portBox, 76, 101);
         Place(_refreshButton, 172, 100);
-        Place(_connectButton, 210, 100);
-        Place(_cartLabel, 330, 104);
+        Place(_cartBox, 210, 101);
+        Place(_connectButton, 316, 100);
+        Place(_cartLabel, 420, 104);
+        _cartBox.Items.AddRange([CartPro, Cart2x]);
+        _cartBox.SelectedItem = Settings.CartType == Cart2x ? Cart2x : CartPro;
+        _cartBox.SelectedIndexChanged += (_, _) => Settings.CartType = _cartBox.SelectedItem as string;
+        _tips.SetToolTip(_cartBox, "Pro 3.x: the Datel V3 cable protocol.\n" +
+                                   "2.0 – 2.4: the Comms Link (RP2350 adapter): main menu or a game. For the code list the PS1 " +
+                                   "restarts once (press reset when asked) and waits until you click Disconnect.");
         _cartLabel.ForeColor = Theme.AccentBright;
 
         // tool row
@@ -282,12 +297,16 @@ internal sealed class MainForm : Form
     private void UpdateUi()
     {
         bool connected = _client is not null;
-        _portBox.Enabled = !_busy && !connected;
-        _refreshButton.Enabled = !_busy && !connected;
+        bool any = connected || _gs2 is not null;
+        _portBox.Enabled = !_busy && !any;
+        _refreshButton.Enabled = !_busy && !any;
+        _cartBox.Enabled = !_busy && !any;
         _connectButton.Enabled = !_busy;
-        _connectButton.Text = connected ? "Disconnect" : "Connect";
-        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton, _downloadButton, _uploadButton })
+        _connectButton.Text = any ? "Disconnect" : "Connect";
+        foreach (var b in new Control[] { _infoButton, _biosButton, _stateButton })
             b.Enabled = !_busy && connected;
+        _infoButton.Enabled &= _client is GameSharkClient;
+        _downloadButton.Enabled = _uploadButton.Enabled = !_busy && any;
         if (_client?.Info is { SupportsCodeList: false })   // only Pro 3.1 and 3.2 have the code list commands
             _downloadButton.Enabled = _uploadButton.Enabled = false;
         _memButton.Enabled = true;              // the window itself also works offline
@@ -313,7 +332,8 @@ internal sealed class MainForm : Form
             // the port is already shown in the Adapter box
             CartMode.Menu when c.Info is { } i => i.TypeName + (i.Text.Length > 0 ? $"  ·  {i.Text}" : "") +
                                                  (i.SupportsCodeList ? "" : "  ·  no code list transfer"),
-            CartMode.Game => "In a game",
+            CartMode.Menu => $"{c.Name}  ·  main menu",
+            CartMode.Game => c is GameSharkClient ? "In a game" : $"{c.Name}  ·  in a game",
             _ => "Connected",
         };
     }
@@ -327,6 +347,16 @@ internal sealed class MainForm : Form
 
     private async Task ToggleConnectAsync()
     {
+        if (_gs2 is not null)
+        {
+            await DisconnectGs2Async();
+            return;
+        }
+        if (_client is null && _cartBox.SelectedItem as string == Cart2x)
+        {
+            await ConnectGs2MenuAsync();
+            return;
+        }
         if (_client is not null)
         {
             SetDisconnected("Not connected");
@@ -372,7 +402,7 @@ internal sealed class MainForm : Form
     /// </summary>
     /// <param name="quiet">short background read (Auto refresh): no status text, progress or
     /// button changes, so the window does not flicker every second</param>
-    public Task RunAsync(string what, Func<GameSharkClient, IProgress<int>, CancellationToken, Action> work, int total = 0,
+    public Task RunAsync(string what, Func<Cartridge, IProgress<int>, CancellationToken, Action> work, int total = 0,
         bool quiet = false)
     {
         if (!quiet) return RunUserAsync(what, work, total);
@@ -383,7 +413,7 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>A user action waits for a short background read instead of being ignored.</summary>
-    private async Task RunUserAsync(string what, Func<GameSharkClient, IProgress<int>, CancellationToken, Action> work, int total)
+    private async Task RunUserAsync(string what, Func<Cartridge, IProgress<int>, CancellationToken, Action> work, int total)
     {
         while (_busy && _quietTask is { IsCompleted: false } q)
         {
@@ -393,7 +423,7 @@ internal sealed class MainForm : Form
         await RunCoreAsync(what, work, total, false);
     }
 
-    private async Task RunCoreAsync(string what, Func<GameSharkClient, IProgress<int>, CancellationToken, Action> work, int total,
+    private async Task RunCoreAsync(string what, Func<Cartridge, IProgress<int>, CancellationToken, Action> work, int total,
         bool quiet)
     {
         if (_client is null || _busy) return;
@@ -447,8 +477,9 @@ internal sealed class MainForm : Form
 
     private async Task ShowInfoAsync()
     {
-        await RunAsync("Reading the cartridge details", (c, _, ct) =>
+        await RunAsync("Reading the cartridge details", (cart, _, ct) =>
         {
+            var c = (GameSharkClient)cart;
             // the BIOS version: in a game two short reads (the menu has no memory read), else the last one read
             bool fresh = false;
             if (c.GetMode(ct) == CartMode.Menu) c.GetInfo(ct);
@@ -537,12 +568,14 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>The code list commands work in the main menu only, and on the Pro 3.1 and 3.2 releases only.</summary>
-    private static void RequireMenu(GameSharkClient c, CancellationToken ct)
+    private static GameSharkClient RequireMenu(Cartridge cart, CancellationToken ct)
     {
+        var c = cart as GameSharkClient ?? throw new SharkException("This cartridge has no code list commands in its menu.");
         if (c.GetMode(ct) != CartMode.Menu)
             throw new SharkException("The GameShark is not in its main menu. Reset the PS1 to the GameShark menu and try again.");
         var info = c.Info ?? c.GetInfo(ct);
         if (!info.SupportsCodeList) throw new SharkException(info.CodeListRefusal);
+        return c;
     }
 
     /// <summary>Download Codes: read the code list (7Dh), decode it and show it.</summary>
@@ -554,11 +587,17 @@ internal sealed class MainForm : Form
                 "(Tip: use Save List... in Edit Cheats first to keep your changes.)",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
+        if (_client is GameShark2Client && !await StartGs2BootAsync()) return;
+        if (_gs2 is not null)
+        {
+            await DownloadGs2Async();
+            return;
+        }
         await RunAsync("Downloading codes", (c, p, ct) =>
         {
-            RequireMenu(c, ct);
+            var g = RequireMenu(c, ct);
             var sw = Stopwatch.StartNew();
-            var blob = c.DownloadCodes(p, SetProgressMaximum, ct);
+            var blob = g.DownloadCodes(p, SetProgressMaximum, ct);
             var secs = sw.Elapsed.TotalSeconds;
             CheatList list;
             try
@@ -601,6 +640,12 @@ internal sealed class MainForm : Form
             return;
         }
         if (_cheatForm is { IsDisposed: false } && !_cheatForm.ApplyPending()) return;
+        if (_client is GameShark2Client && !await StartGs2BootAsync()) return;
+        if (_gs2 is not null)
+        {
+            await UploadGs2Async(list);
+            return;
+        }
 
         // self-check before anything is sent: encode, decode again and compare
         byte[] blob;
@@ -637,10 +682,10 @@ internal sealed class MainForm : Form
         string? backup = null;
         await RunAsync("Uploading codes", (c, p, ct) =>
         {
-            RequireMenu(c, ct);
+            var g = RequireMenu(c, ct);
 
             StatusFromWorker("Step 1/3: downloading the current list for the backup...");
-            var old = c.DownloadCodes(p, SetProgressMaximum, ct);
+            var old = g.DownloadCodes(p, SetProgressMaximum, ct);
             backup = SaveBackup(old, "codes_before_upload");
             try { CheatList.FromCodeBlob(old).SaveText(Path.ChangeExtension(backup, ".txt")); }
             catch (SharkException) { /* the .bin is the backup */ }
@@ -649,13 +694,13 @@ internal sealed class MainForm : Form
 
             StatusFromWorker("Step 2/3: sending the new list (do not switch off)...");
             SetProgressMaximum(blob.Length);
-            c.UploadCodes(blob, p, () => StatusFromWorker("Step 2/3: the GameShark writes its flash (do not switch off)..."), ct);
+            g.UploadCodes(blob, p, () => StatusFromWorker("Step 2/3: the GameShark writes its flash (do not switch off)..."), ct);
 
             // the cartridge restarts the console once the flash is written: wait for its main menu
             StatusFromWorker("Step 3/3: the GameShark restarts the console; waiting for its main menu...");
-            c.WaitForMenu(TimeSpan.FromSeconds(90), ct);
+            g.WaitForMenu(TimeSpan.FromSeconds(90), ct);
             StatusFromWorker("Step 3/3: downloading the list again to check it...");
-            var back = c.DownloadCodes(p, SetProgressMaximum, CancellationToken.None);
+            var back = g.DownloadCodes(p, SetProgressMaximum, CancellationToken.None);
             bool same = back.AsSpan().SequenceEqual(blob);
             string? after = same ? null : SaveBackup(back, "codes_after_upload");
             return () =>
@@ -861,7 +906,7 @@ internal sealed class MainForm : Form
         }
     }
 
-    private static void RequireGame(GameSharkClient c, CancellationToken ct)
+    private static void RequireGame(Cartridge c, CancellationToken ct)
     {
         if (c.GetMode(ct) != CartMode.Game)
             throw new SharkException("No game is running. Start the game from the GameShark menu first (memory can only be read in a game).");
@@ -1031,6 +1076,7 @@ internal sealed class MainForm : Form
     {
         _cts?.Cancel();
         _client?.Dispose();
+        _gs2?.Dispose();             // the console restarts into the GameShark menu
         base.OnFormClosed(e);
     }
 }

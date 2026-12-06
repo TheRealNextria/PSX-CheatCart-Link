@@ -98,6 +98,56 @@ try
             return 0;
         }
 
+        case "v2dump" when argList.Count == 2:
+        {
+            // GameShark 2.0-2.4: read the whole ROM through the boot update link (Comms Link, LPTUSB8)
+            GameShark2Boot.Log = Console.WriteLine;
+            using var gs2 = GameShark2Session.Start(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found."),
+                120_000, new Progress<string>(Console.WriteLine));
+            var t = Stopwatch.StartNew();
+            var rom = gs2.ReadRom(new Progress<int>(n => Console.Write($"\r{n,8} bytes")));
+            Console.WriteLine($"\r{rom.Length} bytes in {t.Elapsed.TotalSeconds:F1} s");
+            File.WriteAllBytes(argList[1], rom);
+            Console.WriteLine($"ROM: {GameSharkRom.VersionText(rom)}");
+            var found = GameSharkRom.Find(rom);
+            Console.WriteLine(found is null ? "no code list found" : $"code list at {found.Layout.Offset:X5}h: {found.List.Games.Count} games, {found.Length} bytes");
+            return 0;
+        }
+
+        case "v2prog" when argList.Count == 2:
+            // the program loaded into the PS1, for checking it with a disassembler (base 80100000h)
+            File.WriteAllBytes(argList[1], GameShark2Boot.ServerProgram());
+            return 0;
+
+        case "v2flash" when argList.Count == 2:
+        {
+            // GameShark 2.0-2.4: write a new code list (only changed 128-byte pages of the list area)
+            // <list.txt | codes.bin | rom> = the new list. The ROM is read first (and saved as gs2_before_*.bin).
+            GameShark2Boot.Log = Console.WriteLine;
+            var list = argList[1].EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+                ? CheatList.LoadText(argList[1])
+                : (GameSharkRom.Find(File.ReadAllBytes(argList[1])) ?? throw new SharkException("No code list in that file.")).List;
+            using var gs2 = GameShark2Session.Start(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found."),
+                120_000, new Progress<string>(Console.WriteLine));
+            var p = new Progress<int>(n => Console.Write($"\r{n,8} bytes"));
+            var rom = gs2.ReadRom(p);
+            var backup = $"gs2_before_{DateTime.Now:yyyyMMdd_HHmmss}.bin";
+            File.WriteAllBytes(backup, rom);
+            Console.WriteLine($"\rROM read ({GameSharkRom.VersionText(rom)}), saved as {backup}");
+            var found = GameSharkRom.Find(rom) ?? throw new SharkException("No code list found in the ROM.");
+            if (found.Layout.Offset < 0x20000) throw new SharkException($"Layout {found.Layout.Releases} is not supported.");
+            var image = GameSharkRom.BuildImage(rom, found, list);
+            int off = found.Layout.Offset, len = found.Layout.End - off;
+            var area = image.AsSpan(off, len).ToArray();
+            var t = Stopwatch.StartNew();
+            var (written, failed) = gs2.Flash(off, area, p);
+            var back = gs2.ReadRom(off, len, p);
+            int bad = 0;
+            for (int i = 0; i < len; i++) if (back[i] != area[i]) bad++;
+            Console.WriteLine($"\r{written} pages written, {failed} failed, {t.Elapsed.TotalSeconds:F1} s; read back: " +
+                              (bad == 0 ? "identical" : $"{bad} bytes differ!"));
+            return bad == 0 && failed == 0 ? 0 : 2;
+        }
         case "trace":
         {
             // logs every step of getting in step and the first handshake (for hardware debugging)

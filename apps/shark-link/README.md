@@ -16,6 +16,11 @@ a game memory read / write, the memory dump, Set value and the trainer search
 delete, format, .mcd images; a game loads a save written this way) and the
 BIOS dump. Test now is not yet tested on hardware.
 
+A **GameShark 2.0 - 2.4** works too, through its 8-bit Comms Link (RP2350-Plus
+adapter, `LPTUSB8` or later): code list download and upload, memory, search and
+memory cards. Tested on hardware with a GameShark 2.2; see
+[GameShark 2.0 - 2.4](#gameshark-20---24).
+
 ## Which cartridges
 
 Code list download and upload over the cable work with the **Pro 3.1 and 3.2
@@ -35,7 +40,8 @@ LZARI-packed) and reading its command table:
 | GameShark Pro 3.0 | 1 / 12Ch | 65h, 66h, 67h, 72h | no |
 | Action Replay Pro (France) 3.0 | 5 / 12Dh | 64h-67h, 72h-75h, 77h-7Bh (no 7Ch / 7Dh) | no |
 | GameShark 2.41, 2.42; Action Replay 2.8, 2.81; Pro Action Replay 2 2.5, 2.6; Game Buster 2.81; Equalizer 3.0, 3.1 | – | the menu does not answer the cable | no |
-| GameShark 1.99 - 2.4 and the Action Replay / Game Buster / Equalizer releases with `psx..2.bin` | – | an older link (`I` / `D`, `O` -> `N`, then a command via AAh) | no |
+| GameShark 2.0 - 2.4 | – | the Comms Link (`i` -> `d`, `n` -> `o`, then a command) | yes, through the boot update link (see below) |
+| GameShark 1.99 and the Action Replay / Game Buster / Equalizer releases with `psx..2.bin` | – | the Comms Link | no (not tried) |
 
 The Japanese list uses half-width katakana in its names (bytes A1h..DFh). Shark
 Link shows them as katakana and writes them to text files as the same single
@@ -84,6 +90,34 @@ exists (`?` and `*` work). It has no command for raw card frames, so:
   not need this, but they need one 74h first (it sets up the card BIOS).
 - Every write is read back and compared. A save is read at about 2 KB/s, a
   block written and checked in about 9 s.
+
+## GameShark 2.0 - 2.4
+
+Choose **2.0 – 2.4** next to Connect. These cartridges have no V3 cable port
+but an 8-bit link (D0-D7, STB, ACK), which only the RP2350-Plus adapter can
+drive (firmware command `C`). The protocol is in `GameShark2Client` and
+`GameShark2Boot`.
+
+- **Connect** finds the cartridge in its main menu or in a game (ping 7: 1 =
+  menu, 2 = game). In a game the Memory window, the trainer search, Get State
+  and the BIOS dump work: the cheat engine reads (1, with an 8-bit sum per
+  block) and writes (9) memory, the ROM at 1F000000h included.
+- **Download / Upload Codes** go through the boot update link: the menu has no
+  command that sends the list. Shark Link asks to switch the PS1 off and on (or
+  reset it) with the switch on; at power-on the cartridge answers `W` with `R`,
+  then `B` -> `W` opens its update link. Shark Link loads a small program into
+  RAM (`X`), which reads the 256 KB ROM and writes flash pages. The whole ROM
+  is kept in `%APPDATA%\SharkLinkackups` (`gs2_rom_*.bin`) first. An upload
+  writes only the changed 128-byte pages of the list area (2C000h-3B000h on
+  2.0-2.2, 24000h-39000h on 2.3 / 2.4), reads them back and compares. `U`
+  (erase both chips) is never used. Disconnect restarts the PS1 to the menu.
+- **Mem Card**: while the window is open the GameShark shows its memory card
+  screen ("PC in control", main menu 5, 1). It lists title and size per save;
+  the file name comes only with the save's data, so Read Card reads every save
+  (about 3 s per block). Export, import, copy and .mcd images (save) work; a
+  write deletes a save with the same name first and is read back and compared.
+  The screen has no usable delete or format, so Delete, Format and Write Image
+  are off. An empty slot and no card look the same.
 
 ## Backups
 
@@ -164,7 +198,9 @@ counted games. It is kept as it is.
 
 - `src/SharkLink.Core`: the protocol and the formats.
   - `LptUsbLink` is the serial link to the adapter (`X`/`B`/`W`/`R` commands).
-  - `GameSharkClient` holds the cartridge commands.
+  - `Cartridge` is what the windows use; `GameSharkClient` holds the Pro 3.x
+    commands, `GameShark2Client` the 2.x Comms Link (menu, game, memory cards)
+    and `GameShark2Boot` the 2.x boot update link (code list, ROM).
   - `CheatList`, `NameCodec` and `GameSharkRom` handle the code list.
 - `src/SharkLink.App`: the WinForms app (`SharkLink.exe`).
 - `src/SharkLink.Cli`: the command-line tool (`sharklink.exe`), used for testing:
@@ -184,6 +220,8 @@ sharklink [--port COM6] cardread <slot> <name> <bytes> <file> | cardwrite <slot>
 sharklink [--port COM6] cardexists <slot> <name> | carddelete <slot> <name> | cardformat <slot> yes
 sharklink [--port COM6] cardscan <slot>                  names via 7Bh wildcards (slow, about 1 min per save)
 sharklink mcdlist <image.mcd> [rebuilt.mcd]              offline: the saves in a card image
+sharklink [--port COM9] v2dump <rom.bin>                 2.x, at power-on: read the ROM, show the list
+sharklink [--port COM9] v2flash <list.txt | rom.bin>     2.x, at power-on: write the changed list pages
 ```
 
 ## Build
@@ -198,7 +236,7 @@ dotnet build -c Release
 
 - Close GSPro first. Only one program can open the adapter's COM port.
 - Code list transfers need the main menu and a Pro 3.1 or 3.2 release
-  (version 12Fh or newer).
+  (version 12Fh or newer), or a 2.0 - 2.4 at power-on (boot update link).
 - Memory reads and writes need a running game; the game stops while a block
   is transferred (about 4 KB per second).
 - Cancel stops between two commands, so the cartridge stays in step. A code

@@ -78,7 +78,7 @@ public sealed record CartInfo(byte Console, byte Type, int Version, string Text)
 /// Multi-byte values go MSB first, every byte is an exchange (the reply is the cartridge's byte).
 /// See PROTOCOL.md ("Datel V3 commands").
 /// </summary>
-public sealed class GameSharkClient : IDisposable
+public sealed class GameSharkClient : Cartridge
 {
     private const byte CmdReadMem = 0x01;      // in game: blocks of (addr32, len32) until (0, 0), then sum
     private const byte CmdWriteMem = 0x02;     // in game: same, PC -> cartridge
@@ -108,9 +108,11 @@ public sealed class GameSharkClient : IDisposable
 
     private readonly LptUsbLink _link;
 
-    public CartInfo? Info { get; private set; }
-    public CartMode Mode { get; private set; }
-    public string PortName => _link.PortName;
+    private CartInfo? _info;
+    public override CartInfo? Info => _info;
+    public override string PortName => _link.PortName;
+    public override string Name => _info?.TypeName ?? "GameShark";
+    public override bool HasCardFileCommands => true;
 
     private GameSharkClient(LptUsbLink link) => _link = link;
 
@@ -229,7 +231,7 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>65h: main menu or in a game. In a game the cartridge lets the game continue afterwards.</summary>
-    public CartMode GetMode(CancellationToken ct = default)
+    public override CartMode GetMode(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Command(CmdMode);
@@ -249,8 +251,8 @@ public sealed class GameSharkClient : IDisposable
         Command(CmdInfo);
         var head = _link.Exchange(new byte[4]);
         var text = head[3] > 0 ? _link.Exchange(new byte[head[3]]) : [];
-        Info = new CartInfo(head[0], head[1], 0x100 + head[2], Encoding.Latin1.GetString(text).TrimEnd('\0').Trim());
-        return Info;
+        _info = new CartInfo(head[0], head[1], 0x100 + head[2], Encoding.Latin1.GetString(text).TrimEnd('\0').Trim());
+        return _info;
     }
 
     /// <summary>
@@ -263,7 +265,7 @@ public sealed class GameSharkClient : IDisposable
     /// The first card command after power-on also runs the BIOS _bu_init, which hangs the PS1 when a
     /// FreePSXBoot card is in a slot.
     /// </summary>
-    public List<CardSave>? ListCardFiles(int slot, CancellationToken ct = default)
+    public override List<CardSave>? ListCardFiles(int slot, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Command(CmdCardDir);
@@ -282,7 +284,7 @@ public sealed class GameSharkClient : IDisposable
     /// 73h: reads <paramref name="length"/> bytes of a save (a whole number of 128-byte frames). The cartridge
     /// gives no status: check that the file exists first (it sends whatever its buffer holds otherwise).
     /// </summary>
-    public byte[] ReadCardFile(int slot, string name, int length, IProgress<int>? progress = null, CancellationToken ct = default)
+    public override byte[] ReadCardFile(int slot, string name, int length, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (length <= 0 || length % 128 != 0 || length > 15 * CardBlock)
             throw new ArgumentOutOfRangeException(nameof(length));
@@ -304,7 +306,7 @@ public sealed class GameSharkClient : IDisposable
     /// cartridge. Returns the cartridge's result: 0 = written, 1 = not all written, 2 = open failed,
     /// 3 = could not create the file (card full, bad name).
     /// </summary>
-    public int WriteCardFile(int slot, string name, byte[] data, IProgress<int>? progress = null, Action? writing = null,
+    public override int WriteCardFile(int slot, string name, byte[] data, IProgress<int>? progress = null, Action? writing = null,
         CancellationToken ct = default)
     {
         if (data.Length == 0 || data.Length % CardBlock != 0 || data.Length > 15 * CardBlock)
@@ -321,7 +323,7 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>79h: deletes a save (the cartridge gives no result: check with <see cref="CardFileExists"/>).</summary>
-    public void DeleteCardFile(int slot, string name, CancellationToken ct = default)
+    public override void DeleteCardFile(int slot, string name, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Command(CmdCardDelete);
@@ -330,7 +332,7 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>7Ah: formats a card (all saves are lost; no result).</summary>
-    public void FormatCard(int slot, CancellationToken ct = default)
+    public override void FormatCard(int slot, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Command(CmdCardFormat);
@@ -339,7 +341,7 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>7Bh: is there a file with this name (BIOS firstfile, so ? and * work as wildcards)?</summary>
-    public bool CardFileExists(int slot, string name, CancellationToken ct = default)
+    public override bool CardFileExists(int slot, string name, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Command(CmdCardExists);
@@ -498,23 +500,12 @@ public sealed class GameSharkClient : IDisposable
     }
 
     /// <summary>
-    /// 01h (in a game): reads memory. The game is stopped during the transfer and continues afterwards.
-    /// Note: the cartridge answers reads of its own ROM (1F000000h..1F03FFFFh) and of 80000000h..8000FFFFh
-    /// with RAM from 80010000h; see <see cref="PsxMemory"/>.
-    /// </summary>
-    public byte[] ReadMemory(uint address, int length, IProgress<int>? progress = null, CancellationToken ct = default)
-    {
-        if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
-        return ReadMemory([(address, length)], progress, ct)[0];
-    }
-
-    /// <summary>
     /// 01h with several ranges in one command: the block list takes any number of (address, length) pairs,
     /// so the game is stopped once and there is one handshake, one sum and one resume for all of them
     /// (a handshake in a game waits for the cartridge's poll, which made one command per range very slow).
     /// Returns the data of each range, in order. <paramref name="progress"/> counts bytes over all ranges.
     /// </summary>
-    public byte[][] ReadMemory(IReadOnlyList<(uint Address, int Length)> ranges, IProgress<int>? progress = null, CancellationToken ct = default)
+    public override byte[][] ReadMemory(IReadOnlyList<(uint Address, int Length)> ranges, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (ranges.Count == 0 || ranges.Any(r => r.Length <= 0)) throw new ArgumentOutOfRangeException(nameof(ranges));
         ct.ThrowIfCancellationRequested();
@@ -554,7 +545,7 @@ public sealed class GameSharkClient : IDisposable
                         (byte)(length >> 24), (byte)(length >> 16), (byte)(length >> 8), (byte)length]);
 
     /// <summary>02h (in a game): writes memory, checked with the cartridge's 8-bit sum.</summary>
-    public void WriteMemory(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
+    public override void WriteMemory(uint address, byte[] data, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         if (data.Length == 0) throw new ArgumentException("No data to write.", nameof(data));
         ct.ThrowIfCancellationRequested();
@@ -588,5 +579,5 @@ public sealed class GameSharkClient : IDisposable
         return s;
     }
 
-    public void Dispose() => _link.Dispose();
+    public override void Dispose() => _link.Dispose();
 }

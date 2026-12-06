@@ -82,10 +82,20 @@ internal sealed class MemoryCardForm : Form
         {
             _main.BusyChanged -= SyncButtons;
             foreach (var c in _cards) c.DisposeIcons();
+            // GameShark 2.x: back from its memory card screen to the main menu
+            if (_main.Client is { CardListIsSlow: true } && !_main.Busy)
+                _ = _main.RunAsync("Leaving the memory card screen", (c, _, ct) =>
+                {
+                    c.EndCardSession(ct);
+                    return () => _main.SetStatus("Memory card screen closed: the GameShark is in its main menu.");
+                });
         };
 
-        _status.Text = "The PS1 must be in the GameShark main menu. Take FreePSXBoot memory cards out first: with one in a slot " +
-                       "the PS1 hangs when the GameShark reads the cards.";
+        _status.Text = _main.Client is { CardListIsSlow: true }
+            ? "GameShark 2.x: the PS1 must be in the GameShark main menu; it shows its memory card screen while this window is open. " +
+              "Reading a card reads every save (about 3 s per block). No Delete / Format on this cartridge."
+            : "The PS1 must be in the GameShark main menu. Take FreePSXBoot memory cards out first: with one in a slot " +
+              "the PS1 hangs when the GameShark reads the cards.";
         SyncButtons();
         Shown += async (_, _) => await ScanAsync(_cards);
     }
@@ -95,7 +105,8 @@ internal sealed class MemoryCardForm : Form
     private void SyncButtons()
     {
         bool ready = _main.Connected && !_main.Busy;
-        foreach (var c in _cards) c.SyncButtons(ready);
+        var cart = _main.Client;
+        foreach (var c in _cards) c.SyncButtons(ready, cart?.CanDeleteCardFiles ?? true, cart?.CanFormatCards ?? true);
         _copyRight.Enabled = ready && _cards[0].Selected is not null && _cards[1].Saves is not null;
         _copyLeft.Enabled = ready && _cards[1].Selected is not null && _cards[0].Saves is not null;
     }
@@ -105,7 +116,7 @@ internal sealed class MemoryCardForm : Form
     private const string NotInMenu =
         "The memory cards can only be used in the GameShark main menu. Reset the PS1 to the GameShark menu, then try again.";
 
-    private static void RequireMenu(GameSharkClient c, CancellationToken ct)
+    private static void RequireMenu(Cartridge c, CancellationToken ct)
     {
         if (c.GetMode(ct) != CartMode.Menu) throw new SharkException(NotInMenu);
     }
@@ -114,7 +125,7 @@ internal sealed class MemoryCardForm : Form
     /// The saves on a card with their titles and icons, or the text to show instead (no card, not ready).
     /// 74h also sets up the card BIOS on the cartridge, so every action starts with it.
     /// </summary>
-    private static (List<CardSave>? Saves, string? Message) ReadCard(GameSharkClient c, int slot, CancellationToken ct)
+    private static (List<CardSave>? Saves, string? Message) ReadCard(Cartridge c, int slot, CancellationToken ct)
     {
         var files = c.ListCardFiles(slot, ct);
         if (files is null)
@@ -140,14 +151,14 @@ internal sealed class MemoryCardForm : Form
     }
 
     /// <summary>Lists the card again and finds a save by name (the card may have changed since it was shown).</summary>
-    private static CardSave? Find(GameSharkClient c, int slot, string name, CancellationToken ct)
+    private static CardSave? Find(Cartridge c, int slot, string name, CancellationToken ct)
     {
         var files = c.ListCardFiles(slot, ct)
                     ?? throw new SharkException($"The GameShark no longer sees the card in slot {slot + 1}. Read Card again.");
         return files.FirstOrDefault(f => f.Name == name);
     }
 
-    private static byte[] ReadSave(GameSharkClient c, int slot, CardSave save, IProgress<int>? progress, CancellationToken ct)
+    private static byte[] ReadSave(Cartridge c, int slot, CardSave save, IProgress<int>? progress, CancellationToken ct)
     {
         if (Find(c, slot, save.Name, ct) is not { } now)
             throw new SharkException($"{save.Name} is no longer on the card in slot {slot + 1}. Read Card again.");
@@ -161,7 +172,7 @@ internal sealed class MemoryCardForm : Form
     /// Writes a save (the cartridge deletes a save with the same name first), reads it back and compares.
     /// Progress: data.Length to send, then data.Length to read back.
     /// </summary>
-    private static void WriteSave(GameSharkClient c, int slot, string name, byte[] data, IProgress<int> progress, CancellationToken ct)
+    private static void WriteSave(Cartridge c, int slot, string name, byte[] data, IProgress<int> progress, CancellationToken ct)
     {
         int r = c.WriteCardFile(slot, name, data, progress, ct: ct);
         if (r != 0)
@@ -192,8 +203,10 @@ internal sealed class MemoryCardForm : Form
             return;
         }
         string what = cards.Length == 1 ? $"Reading the memory card in slot {cards[0].Slot + 1}" : "Reading the memory cards";
+        if (_main.Client is { CardListIsSlow: true }) what += " (every save, about 3 s per block)";
         await _main.RunAsync(what, (c, p, ct) =>
         {
+            c.RefreshCards(ct);
             if (c.GetMode(ct) != CartMode.Menu)
                 return () =>
                 {
@@ -390,7 +403,7 @@ internal sealed class MemoryCardForm : Form
     /// Reads every save on the card and builds a 128 KB .mcd image from them (fresh directory, saves in
     /// blocks 1-15 in list order). Progress in bytes.
     /// </summary>
-    private static byte[] ReadImage(GameSharkClient c, int slot, IProgress<int>? progress, CancellationToken ct)
+    private static byte[] ReadImage(Cartridge c, int slot, IProgress<int>? progress, CancellationToken ct)
     {
         var files = c.ListCardFiles(slot, ct)
                     ?? throw new SharkException($"The GameShark does not see the card in slot {slot + 1}. Read Card first.");
@@ -586,16 +599,16 @@ internal sealed class MemoryCardForm : Form
 
         public CardSave? Selected => List.SelectedItems.Count == 1 ? List.SelectedItems[0].Tag as CardSave : null;
 
-        public void SyncButtons(bool ready)
+        public void SyncButtons(bool ready, bool canDelete, bool canFormat)
         {
             var sel = Selected;
             ReadButton.Enabled = ready;
             ExportButton.Enabled = ready && sel is { IsFreePsxBoot: false };
-            DeleteButton.Enabled = ready && sel is not null;
+            DeleteButton.Enabled = ready && canDelete && sel is not null;
             ImportButton.Enabled = ready && Saves is not null;
-            FormatButton.Enabled = ready;
+            FormatButton.Enabled = ready && canFormat;
             SaveImageButton.Enabled = ready && Saves is { Count: > 0 } && !Saves.Any(s => s.IsFreePsxBoot);
-            WriteImageButton.Enabled = ready && Saves is not null;
+            WriteImageButton.Enabled = ready && canFormat && Saves is not null;
         }
 
         public void Show(List<CardSave> saves, string? select = null)

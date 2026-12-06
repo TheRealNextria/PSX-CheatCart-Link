@@ -241,6 +241,76 @@ public sealed class LptUsbLink : IDisposable
     public void Send(ReadOnlySpan<byte> data, IProgress<int>? progress = null) => Exchange(data, progress);
 
     /// <summary>
+    /// Comms Link exchanges ('C', LPTUSB8 or later), the 8-bit link of GameShark 2.x carts: sent in
+    /// batches without waiting for each reply. Returns the cartridge's replies; throws when it did not
+    /// answer a byte.
+    /// </summary>
+    public byte[] CommsExchange(ReadOnlySpan<byte> data, IProgress<int>? progress = null)
+    {
+        if (!HasCommsLink)
+            throw new SharkException($"The adapter firmware '{Firmware}' has no Comms Link: LPTUSB8 (RP2350-Plus) or later is needed.");
+        var reply = new byte[data.Length];
+        for (int pos = 0; pos < data.Length;)
+        {
+            int k = Math.Min(Batch, data.Length - pos);
+            var cmd = new byte[k * 3];
+            for (int i = 0; i < k; i++)
+            {
+                cmd[i * 3] = (byte)'C';
+                cmd[i * 3 + 1] = data[pos + i];
+                cmd[i * 3 + 2] = StepTimeoutMs;
+            }
+            _port.Write(cmd, 0, cmd.Length);
+            var raw = ReadExactly(k * 4, CancellationToken.None, allowAbort: false);
+            for (int i = 0; i < k; i++)
+            {
+                byte st = raw[i * 4 + 1];
+                if (st == 3) throw new SharkException("The adapter cannot use its pins for the Comms Link.");
+                if (st != 1)
+                    throw new SharkException($"The GameShark stopped answering after {pos + i} of {data.Length} bytes (timeout).");
+                reply[pos + i] = raw[i * 4];
+            }
+            pos += k;
+            progress?.Report(pos);
+        }
+        return reply;
+    }
+
+    /// <summary>One Comms Link exchange with a timeout; -1 when the cartridge did not answer.</summary>
+    public int TryCommsExchange(byte b, int timeoutMs)
+    {
+        if (!HasCommsLink)
+            throw new SharkException($"The adapter firmware '{Firmware}' has no Comms Link: LPTUSB8 (RP2350-Plus) or later is needed.");
+        Write((byte)'C', b, (byte)Math.Clamp(timeoutMs, 1, 255));
+        var raw = ReadExactly(4, CancellationToken.None, allowAbort: false);
+        if (raw[1] == 3) throw new SharkException("The adapter cannot use its pins for the Comms Link.");
+        return raw[1] == 1 ? raw[0] : -1;
+    }
+
+    /// <summary>
+    /// One Comms Link exchange that waits as long as it takes (e.g. until the console is switched on).
+    /// Gives up after <paramref name="timeoutMs"/> or on cancel; returns -1 then.
+    /// </summary>
+    public int CommsExchangeWait(byte b, int timeoutMs, CancellationToken ct = default)
+    {
+        if (!HasCommsLink)
+            throw new SharkException($"The adapter firmware '{Firmware}' has no Comms Link: LPTUSB8 (RP2350-Plus) or later is needed.");
+        int idle = IdleTimeoutMs;
+        IdleTimeoutMs = timeoutMs;
+        try
+        {
+            Write((byte)'C', b, 0);                   // 0 = no timeout; 1Bh stops it
+            var raw = ReadExactly(4, ct, allowAbort: true);
+            if (raw[1] == 3) throw new SharkException("The adapter cannot use its pins for the Comms Link.");
+            return raw[1] == 1 ? raw[0] : -1;
+        }
+        finally
+        {
+            IdleTimeoutMs = idle;
+        }
+    }
+
+    /// <summary>
     /// Reads exactly n bytes. When nothing arrives for <see cref="IdleTimeoutMs"/> (or on cancel, when
     /// <paramref name="allowAbort"/>), the firmware's wait is aborted with 1Bh; its reply then
     /// reports the failure.
