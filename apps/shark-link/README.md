@@ -2,7 +2,8 @@
 
 A modern Windows replacement for Datel's GSPro ("PSX Utilities"), for the
 PlayStation GameShark / Action Replay (Datel V3 boards). It talks to the
-cartridge through the LPTUSB adapter (firmware `LPTUSB7`, see `../../firmware`).
+cartridge through the LPTUSB adapter (firmware `LPTUSB7` or later: `../../firmware`
+for the Pro Micro, `../../firmware-rp2350` = `LPTUSB8` for the RP2350-Plus).
 It needs no patched exe, no DLL shim and no registry settings. Layout and
 workflow follow Xplorer Link (`../xplorer-link`).
 

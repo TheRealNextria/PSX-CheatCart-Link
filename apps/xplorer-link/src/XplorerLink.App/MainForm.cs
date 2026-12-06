@@ -377,7 +377,7 @@ internal sealed class MainForm : Form
             _client = await Task.Run(() =>
             {
                 var port = choice == AutoPort
-                    ? LptUsbLink.FindAdapter() ?? throw new XplorerException("No LPTUSB7 adapter found. Is it plugged in, and is X-Link closed?")
+                    ? LptUsbLink.FindAdapter() ?? throw new XplorerException("No LPTUSB adapter found. Is it plugged in, and is X-Link closed?")
                     : choice;
                 return XplorerClient.Connect(port, ct);
             }, ct);

@@ -10,12 +10,15 @@ namespace SharkLink;
 ///   'B' lo hi     send 0 n times and collect the replies           -> n bytes + status (1 = ok)
 ///   'W' reg value write a port register (0 = data)
 ///   'R' reg       read a port register (1 = status)                -> 1 byte
-///   '?'           identification ("LPTUSB7")
+///   '?'           identification ("LPTUSB7", "LPTUSB8", ...)
 /// The firmware keeps the slow digitalRead / digitalWrite timing for these commands
 /// (the GameShark stalls with faster pin access, see PROTOCOL.md).
 /// </summary>
 public sealed class LptUsbLink : IDisposable
 {
+    /// <summary>Lowest accepted firmware: "LPTUSB7" (Pro Micro). Later versions keep its commands
+    /// and add to them, e.g. "LPTUSB8" (RP2350-Plus) adds the Comms Link command 'C'.</summary>
+    public const int MinVersion = 7;
     public const string RequiredId = "LPTUSB7";
 
     /// <summary>Largest 'B' block per command (as LPTUSB.dll).</summary>
@@ -30,9 +33,20 @@ public sealed class LptUsbLink : IDisposable
     public string PortName => _port.PortName;
     public string Firmware { get; private set; } = "";
 
+    /// <summary>Firmware version from the identification ("LPTUSB8" -> 8), 0 if unknown.</summary>
+    public int Version => ParseVersion(Firmware);
+
+    /// <summary>True when the firmware has the Comms Link command 'C' (LPTUSB8 or later).</summary>
+    public bool HasCommsLink => Version >= 8;
+
+    /// <summary>"LPTUSB" followed by a number; anything else gives 0.</summary>
+    public static int ParseVersion(string id) =>
+        id.StartsWith("LPTUSB", StringComparison.Ordinal) && int.TryParse(id.AsSpan(6), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 0;
+
     private LptUsbLink(SerialPort port) => _port = port;
 
-    /// <summary>Opens a port and checks that the LPTUSB7 firmware answers.</summary>
+    /// <summary>Opens a port and checks that LPTUSB7 or later firmware answers.</summary>
     public static LptUsbLink Open(string portName)
     {
         var sp = new SerialPort(portName, 115200)   // NOT 1200: that starts the bootloader
@@ -49,9 +63,9 @@ public sealed class LptUsbLink : IDisposable
         try
         {
             link.Firmware = link.Identify();
-            if (link.Firmware != RequiredId)
+            if (link.Version < MinVersion)
                 throw new SharkException(
-                    $"{portName}: adapter firmware '{link.Firmware}' found, '{RequiredId}' required.");
+                    $"{portName}: adapter firmware '{link.Firmware}' found, '{RequiredId}' or later required.");
             link.WriteRegister(0, 0x00);              // data lines idle: no "valid" flag
             return link;
         }
@@ -62,7 +76,7 @@ public sealed class LptUsbLink : IDisposable
         }
     }
 
-    /// <summary>Tries all COM ports and returns the first one with LPTUSB7 firmware.</summary>
+    /// <summary>Tries all COM ports and returns the first one with LPTUSB7 or later firmware.</summary>
     public static string? FindAdapter()
     {
         foreach (var name in SerialPort.GetPortNames().Distinct().OrderBy(n => n.Length).ThenBy(n => n))

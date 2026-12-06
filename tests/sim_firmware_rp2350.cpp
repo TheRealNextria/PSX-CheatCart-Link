@@ -206,7 +206,7 @@ int main() {
 
   send({'?'});
   std::string id; for (int c; (c = get()) >= 0;) id += (char)c;
-  CHECK(id == "LPTUSB7\n", "ID is '%s'", id.c_str());
+  CHECK(id == "LPTUSB8\n", "ID is '%s'", id.c_str());
 
   // 1. fast mode, all 256 byte values
   for (int b = 0; b < 256; b++) {

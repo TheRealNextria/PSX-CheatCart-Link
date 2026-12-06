@@ -1,9 +1,12 @@
 # LPTUSB firmware for the Waveshare RP2350-Plus
 
 A port of `firmware/LPTUSB/LPTUSB.ino` (Pro Micro) to the Waveshare RP2350-Plus.
-Same serial protocol, same ID (`LPTUSB7`), so Shark Link, Xplorer Link and the
-legacy GSPro / GSCC / X-Link 95 shims work unchanged: they find the adapter by
-sending `?` to every COM port, so the different USB ID does not matter.
+Same serial protocol plus the Comms Link command `C`. It answers `?` with
+`LPTUSB8` (the Pro Micro answers `LPTUSB7`), so an app can tell whether `C` is
+there. Shark Link and Xplorer Link accept `LPTUSB7` or higher, and the legacy
+GSPro / GSCC / X-Link 95 shims only check for a minimum version. They all find
+the adapter by sending `?` to every COM port, so the different USB ID does not
+matter.
 
 **Status:** tested with a GameShark Pro 3.2 and Shark Link: connecting and
 downloading the code list (58880 bytes in 2.0 s, checksum OK) work, with the
@@ -60,7 +63,7 @@ GP25 (on-board LED).
 The Pro Micro PCB catches ACK pulses shorter than 1 µs with a 74HC74. The
 RP2350's GPIO edge detectors latch such pulses in hardware (IO_BANK0 INTR, also
 with the interrupt disabled), so no flip-flop is needed. The firmware has
-`ackEdges()` / `ackEdgesClear()` for this, but no LPTUSB7 command uses them yet.
+`ackEdges()` / `ackEdgesClear()` for this, but no command uses them yet.
 
 ### Comms Link (Equalizer / V2), experimental
 
@@ -76,7 +79,8 @@ pin 10 on GP7 and pin 11 on GP6 (D0–D7 must be 8 consecutive GPIOs).
 1Bh) and returns 4 bytes: reply, status (1 = ok, 0 = timeout/abort, 3 = pins
 not usable), and the ACK pulse length in ns (16 bit, little endian). In this
 mode GP7 is an output; every other command gives the pins back to the normal
-firmware. Not part of the LPTUSB7 protocol yet.
+firmware. Only this firmware (`LPTUSB8`) has `C`; the Pro Micro (`LPTUSB7`)
+does not.
 
 Tested on hardware: the Equalizer menu (switch on) connects with `'i'` → `'d'`,
 `'n'` → `'o'` on the first try; the ACK pulse measures about 490 ns.

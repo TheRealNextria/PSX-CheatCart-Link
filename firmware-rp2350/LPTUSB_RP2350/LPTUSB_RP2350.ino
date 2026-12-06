@@ -1,14 +1,14 @@
 /*
   LPTUSB for the Waveshare RP2350-Plus (RP2350, 3.3 V)
   Port of firmware/LPTUSB/LPTUSB.ino (Pro Micro) with the same serial
-  protocol and the same ID ("LPTUSB7"), so Shark Link, Xplorer Link and the
-  legacy GSPro / GSCC / X-Link 95 shims work unchanged.
+  protocol plus the Comms Link command 'C'. ID "LPTUSB8" (= LPTUSB7 + 'C'),
+  so Shark Link, Xplorer Link (LPTUSB7 or higher) and the legacy GSPro / GSCC / X-Link 95 shims work unchanged.
   Core: Arduino-Pico (earlephilhower), see firmware-rp2350/build.sh.
 
   The PC sends commands over the virtual COM port:
     'W' reg val   write register (0 = data, 2 = control)       -> no reply
     'R' reg       read register (0 = data, 1 = status, 2 = control) -> 1 byte
-    '?'           identification                               -> "LPTUSB7\n"
+    '?'           identification                               -> "LPTUSB8\n"
     'Z'           reset everything to the initial state
     'X' byte tmo  Datel V3 nibble exchange of 1 byte. tmo = timeout per step
                   in ms, 0 = forever (abort with byte 0x1B)    -> reply, ok(1)/timeout(0)
@@ -109,7 +109,7 @@ static inline uint8_t level(int8_t pin, uint8_t ncLevel) {
 // Comms Link / Equalizer / V2 boards give ACK pulses shorter than 1 us, which
 // the Pro Micro PCB catches with a 74HC74. On the RP2350 the GPIO edge
 // detectors (IO_BANK0 INTR, latched even with the interrupt disabled) do the
-// same. Not used by any LPTUSB7 command yet; ackEdges() returns
+// same. Not used by any command yet; ackEdges() returns
 // GPIO_IRQ_EDGE_FALL / GPIO_IRQ_EDGE_RISE bits seen since ackEdgesClear().
 [[maybe_unused]] static inline uint32_t ackEdges() {
 #ifndef LPTUSB_SIM
@@ -723,7 +723,7 @@ void loop() {
       case 0x1B:
         break;                 // abort outside an 'X': ignore
       case '?':
-        Serial.print(F("LPTUSB7\n"));
+        Serial.print(F("LPTUSB8\n"));
         break;
       case 'Z':
         xerr = 0;

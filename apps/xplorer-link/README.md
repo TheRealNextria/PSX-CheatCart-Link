@@ -2,8 +2,9 @@
 
 A modern Windows replacement for FCD's X-Link 95, for the Xplorer / Xploder
 PlayStation cheat cartridge. It talks to the cartridge through the LPTUSB
-adapter (firmware `LPTUSB7`, see `../../firmware`). It needs no patched exe, no
-DLL shim and no registry settings.
+adapter (firmware `LPTUSB7` or later: `../../firmware` for the Pro Micro,
+`../../firmware-rp2350` = `LPTUSB8` for the RP2350-Plus). It needs no patched
+exe, no DLL shim and no registry settings.
 
 Status: works with the LPTUSB7 adapter; tested on hardware with Xplorer firmware 2.008 and 2.19 PRO.
 

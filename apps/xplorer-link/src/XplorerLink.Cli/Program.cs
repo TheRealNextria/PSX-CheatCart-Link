@@ -63,7 +63,7 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
 try
 {
-    port ??= LptUsbLink.FindAdapter() ?? throw new XplorerException("No LPTUSB7 adapter found.");
+    port ??= LptUsbLink.FindAdapter() ?? throw new XplorerException("No LPTUSB adapter found.");
     using var x = XplorerClient.Connect(port, cts.Token);
     var info = x.Info!;
     Console.WriteLine($"{port}: {info.Release}  {info.Date}  (type {info.Type}, version {info.Version})");

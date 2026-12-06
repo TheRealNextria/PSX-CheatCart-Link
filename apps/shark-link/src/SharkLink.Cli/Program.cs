@@ -101,7 +101,7 @@ try
         case "trace":
         {
             // logs every step of getting in step and the first handshake (for hardware debugging)
-            using var link = LptUsbLink.Open(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB7 adapter found."));
+            using var link = LptUsbLink.Open(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found."));
             var t = Stopwatch.StartNew();
             for (int i = 0; i < 80; i++)
             {
@@ -138,7 +138,7 @@ try
         case "tracegame":
         {
             // in a game: times each handshake with and without getting in step first (for hardware debugging)
-            using var link = LptUsbLink.Open(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB7 adapter found."));
+            using var link = LptUsbLink.Open(port ?? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found."));
             var t = Stopwatch.StartNew();
             void Log(string s) => Console.WriteLine($"[{t.ElapsedMilliseconds,6} ms] {s}");
             bool Hand(string label, int tries)
@@ -221,7 +221,7 @@ try
 
     using var cts = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-    port ??= LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB7 adapter found.");
+    port ??= LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found.");
     var sw = Stopwatch.StartNew();
     using var gs = GameSharkClient.Connect(port, cts.Token);
     Console.WriteLine($"{port}: {gs.Mode}" + (gs.Info is { } ci ? $", {ci.ConsoleName}, {ci.Summary} (version {ci.Version:X3}h)" : "") +

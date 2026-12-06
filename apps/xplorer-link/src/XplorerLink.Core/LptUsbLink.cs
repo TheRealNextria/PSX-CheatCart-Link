@@ -10,7 +10,7 @@ namespace XplorerLink;
 ///   'y' lo hi flags tmo  receive n bytes (+ 1 status byte)
 ///   't' lo hi flags tmo  turbo receive n bytes (+ 1 status byte)
 ///   'W' reg value        write a port register (0 = data, 2 = control)
-///   '?'                  identification ("LPTUSB7")
+///   '?'                  identification ("LPTUSB7", "LPTUSB8", ...)
 ///   'Z'                  reset the adapter state (not used: see Open)
 /// The firmware puts the lines back to idle after a failed or aborted transfer, and
 /// stops waiting when the port is closed (DTR off).
@@ -18,6 +18,9 @@ namespace XplorerLink;
 /// </summary>
 public sealed class LptUsbLink : IDisposable
 {
+    /// <summary>Lowest accepted firmware: "LPTUSB7" (Pro Micro). Later versions keep its commands
+    /// and add to them, e.g. "LPTUSB8" (RP2350-Plus) adds the Comms Link command 'C'.</summary>
+    public const int MinVersion = 7;
     public const string RequiredId = "LPTUSB7";
     public const int MaxBlock = 4096;           // largest 'y'/'t' block per command
 
@@ -34,9 +37,17 @@ public sealed class LptUsbLink : IDisposable
     public string PortName => _port.PortName;
     public string Firmware { get; private set; } = "";
 
+    /// <summary>Firmware version from the identification ("LPTUSB8" -> 8), 0 if unknown.</summary>
+    public int Version => ParseVersion(Firmware);
+
+    /// <summary>"LPTUSB" followed by a number; anything else gives 0.</summary>
+    public static int ParseVersion(string id) =>
+        id.StartsWith("LPTUSB", StringComparison.Ordinal) && int.TryParse(id.AsSpan(6), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 0;
+
     private LptUsbLink(SerialPort port) => _port = port;
 
-    /// <summary>Opens a port and checks that the LPTUSB7 firmware answers.</summary>
+    /// <summary>Opens a port and checks that LPTUSB7 or later firmware answers.</summary>
     public static LptUsbLink Open(string portName)
     {
         var sp = new SerialPort(portName, 115200)   // NOT 1200: that starts the bootloader
@@ -53,9 +64,9 @@ public sealed class LptUsbLink : IDisposable
         try
         {
             link.Firmware = link.Identify();
-            if (link.Firmware != RequiredId)
+            if (link.Version < MinVersion)
                 throw new XplorerException(
-                    $"{portName}: adapter firmware '{link.Firmware}' found, '{RequiredId}' required.");
+                    $"{portName}: adapter firmware '{link.Firmware}' found, '{RequiredId}' or later required.");
             // No 'Z' here: its reset sets the control register to 04h, which asserts SELECT IN,
             // the Xplorer's "byte ready" strobe. The cartridge then reads a phantom byte and gets
             // out of step with the commands (send timeouts on the next connection). Put the lines
