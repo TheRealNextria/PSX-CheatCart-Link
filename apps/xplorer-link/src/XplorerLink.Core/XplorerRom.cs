@@ -63,9 +63,16 @@ public static class XplorerRom
     /// Decodes a compressed list (FX / LIT, 3.x and 4.x) at <paramref name="offset"/>: header with the
     /// compressed and decoded size (32 bit LE each), then 14-bit LZW codes (MSB first) up to the end code
     /// 3FFFh. Returns null when it is not such a block.
+    /// Lists written by other tools (PS1 Cheat Rom Editor) may have no end code and a stale header (both sizes
+    /// still FCD's): the stream is read up to the end code or up to erased flash (FFh, which reads as 3FFFh),
+    /// and a shorter result than the header's decoded size is accepted when erased flash follows.
     /// </summary>
-    public static byte[]? Decompress(byte[] rom, int offset)
+    public static byte[]? Decompress(byte[] rom, int offset) => Decompress(rom, offset, out _);
+
+    /// <param name="streamEnd">the ROM offset just after the stream (for the upload's area check)</param>
+    public static byte[]? Decompress(byte[] rom, int offset, out int streamEnd)
     {
+        streamEnd = -1;
         if (offset < 0 || offset + 8 > rom.Length) return null;
         int packed = BitConverter.ToInt32(rom, offset);
         int size = BitConverter.ToInt32(rom, offset + 4);
@@ -75,7 +82,8 @@ public static class XplorerRom
         for (int i = 0; i < 256; i++) dict[i] = [(byte)i];
         int next = 256;
         var output = new List<byte>(size + 16);
-        int prev = -1, bits = 0, p = offset + 8, end = offset + 8 + packed;
+        int prev = -1, bits = 0, p = offset + 8, end = rom.Length;
+        bool erasedAfter = false;
         uint buffer = 0;
         while (true)
         {
@@ -88,11 +96,12 @@ public static class XplorerRom
             bits -= 14;
             int code = (int)(buffer >> bits) & 0x3FFF;
             buffer &= (1u << bits) - 1;
-            if (code == EndCode) break;
+            if (code == EndCode) { erasedAfter = Erased(rom, p); break; }
 
             byte[] w;
             if (code < next) w = dict[code];
             else if (code == next && prev >= 0) w = [.. dict[prev], dict[prev][0]];
+            else if (Erased(rom, p)) { erasedAfter = true; break; }   // padding bits + FFh fill, no end code
             else return null;
             if (output.Count + w.Length > 0x80000) return null;
             output.AddRange(w);
@@ -100,7 +109,17 @@ public static class XplorerRom
             prev = code;
         }
         // the header size is the list up to its 4 FF bytes; the stream can hold one byte more
-        return output.Count >= size ? output.ToArray() : null;
+        if (output.Count < size && !erasedAfter) return null;
+        streamEnd = p;
+        return output.ToArray();
+    }
+
+    // erased flash from here on (checked over 256 bytes or up to the end of the image)
+    private static bool Erased(byte[] rom, int p)
+    {
+        int end = Math.Min(rom.Length, p + 0x100);
+        for (int i = p; i < end; i++) if (rom[i] != 0xFF) return false;
+        return true;
     }
 
     /// <summary>

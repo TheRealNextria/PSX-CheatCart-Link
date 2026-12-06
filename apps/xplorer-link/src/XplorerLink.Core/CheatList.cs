@@ -291,7 +291,9 @@ public sealed class CheatList
         if (old.Compressed)
         {
             // 3.x / 4.x: the compressed block is the last thing in the flash; it may run up to the chip end
-            int packedEnd = areaStart + 8 + BitConverter.ToInt32(baseRom, areaStart);
+            // the header's size may be stale (lists from other tools): take the stream's real end when it is further
+            XplorerRom.Decompress(baseRom, areaStart, out int streamEnd);
+            int packedEnd = Math.Max(areaStart + 8 + BitConverter.ToInt32(baseRom, areaStart), streamEnd);
             areaEnd = chipEnd;
             for (int i = Math.Min(packedEnd + 0x100, areaEnd); i < areaEnd; i++)
                 if (baseRom[i] != 0xFF)

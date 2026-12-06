@@ -26,7 +26,7 @@ Compressed lists (3.x / 4.x): header with the compressed and the decoded size (3
 14-bit LZW codes, MSB first; the dictionary holds codes 256..3FFEh and is not reset, 3FFFh ends the
 stream, then the last byte is filled with 0 bits and one 00 byte follows. The decoded data is the
 list plus 4 FF bytes. Xplorer Link compresses exactly like this; for 20 of the 21 FX / LIT ROM dumps
-the result is byte for byte the same as FCD's own (the 21st differs only in that final padding byte).
+the result is byte for byte the same as FCD's own (the 21st differs only in that final padding byte). Lists written by PS1 Cheat Rom Editor have no end code and keep FCD's old header sizes (seen on a 4.50 PRO: header 37821 bytes, stream 37841): the stream is read up to the end code or up to erased flash, a stale decoded size is accepted when erased flash follows, and an upload writes correct sizes and the end code again.
 
 | Feature | Command | State |
 |---|---|---|
