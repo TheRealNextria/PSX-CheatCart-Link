@@ -43,9 +43,9 @@ Other pins: change the pin table at the top of `LPTUSB_RP2350.ino`, and never
 use GP26–GP29 for a status line or SELECT IN (ADC pins, not 5 V tolerant), nor
 GP25 (on-board LED).
 
-The on-board LED (GP25) shows activity like the Pro Micro's RX/TX LEDs: it
-lights while commands arrive and during a transfer, and goes out 50 ms after
-the last one (`PIN_ACT_LED`, `LED_HOLD_MS`).
+The on-board LED (GP25) is on while the firmware runs and blinks while
+commands arrive and during a transfer (`PIN_ACT_LED`, `LED_BLINK_MS`,
+`LED_HOLD_MS`). The second core drives it, so it does not affect the timing.
 
 ### 3.3 V and 5 V
 

@@ -63,10 +63,13 @@ const int8_t PIN_AUTOFD = NC; // DB25 pin 14
 const int8_t PIN_INIT   = NC; // DB25 pin 16
 const int8_t PIN_SELIN  = 20; // DB25 pin 17
 
-// On-board LED: lights while commands arrive over USB and during a transfer,
-// like the RX/TX LEDs of the Pro Micro. NC = no LED.
+// On-board LED: on while idle (powered and running), blinks while commands
+// arrive over USB and during a transfer. Driven from the second core, so it
+// keeps blinking during long transfers and never touches the cartridge timing.
+// NC = no LED.
 const int8_t PIN_ACT_LED = 25;
-const uint8_t LED_HOLD_MS = 50; // stays on this long after the last byte
+const uint16_t LED_BLINK_MS = 60;  // half a blink period
+const uint16_t LED_HOLD_MS = 150;  // keep blinking this long after the last command
 
 // Level reported for status lines that are NC (open pin with pull-up = 1)
 const uint8_t NC_LEVEL_ACK   = 1;
@@ -642,34 +645,29 @@ static void commsExchange(uint8_t b, uint8_t tmo) {
   Serial.write(out, 4);
 }
 
-static bool ledLit;
-static uint32_t ledSince;
+static volatile bool ledBusy;           // a command is being handled (core 0)
+static volatile uint32_t ledLast;       // millis() when the last command finished
 
-static void ledInit() {
+static inline void ledCmdStart() { ledBusy = true; }
+static inline void ledCmdEnd() { ledLast = millis(); ledBusy = false; }
+
 #ifndef LPTUSB_SIM
+// Core 1: only the LED.
+void setup1() {
   if (PIN_ACT_LED == NC) return;
   gpio_init(PIN_ACT_LED);
   gpio_set_dir(PIN_ACT_LED, true);
-  gpio_put(PIN_ACT_LED, 0);
-#endif
+  gpio_put(PIN_ACT_LED, 1);
 }
 
-static inline void ledActivity() {
-  ledSince = millis();
-  if (ledLit) return;
-  ledLit = true;
-#ifndef LPTUSB_SIM
-  if (PIN_ACT_LED != NC) gpio_put(PIN_ACT_LED, 1);
-#endif
+void loop1() {
+  if (PIN_ACT_LED == NC) { delay(1000); return; }
+  uint32_t now = millis();
+  bool active = ledBusy || now - ledLast < LED_HOLD_MS;
+  gpio_put(PIN_ACT_LED, active ? ((now / LED_BLINK_MS) & 1) : 1);
+  delay(5);
 }
-
-static inline void ledIdle() {
-  if (!ledLit || millis() - ledSince < LED_HOLD_MS) return;
-  ledLit = false;
-#ifndef LPTUSB_SIM
-  if (PIN_ACT_LED != NC) gpio_put(PIN_ACT_LED, 0);
 #endif
-}
 
 static int waitByte() {
   uint32_t t = millis();
@@ -682,15 +680,13 @@ static int waitByte() {
 void setup() {
   initPins();
   resetState();
-  ledInit();
   Serial.begin(115200);        // baud rate does not matter over USB, but NOT 1200 (= bootloader)
 }
 
 void loop() {
-  ledIdle();
   while (Serial.available()) {
     int c = Serial.read();
-    ledActivity();             // on for the whole command, off LED_HOLD_MS after the last one
+    ledCmdStart();             // LED blinks during the command and LED_HOLD_MS after it
     if (commsActive && c != 'C' && c != '?' && c != 0x1B)
       commsLeave();            // every other command uses the normal pins
     switch (c) {
@@ -769,5 +765,6 @@ void loop() {
       default:
         break;                 // unknown byte: ignore
     }
+    ledCmdEnd();
   }
 }
