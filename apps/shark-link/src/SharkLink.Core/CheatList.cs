@@ -404,6 +404,7 @@ public sealed class CheatList
                 name = line;
             }
             if (name.Length == 0) throw new FormatException($"Empty name ({Where()}).");
+            name = NameCodec.ShowSymbols(name);
             if (!NameCodec.IsValid(name, ListFormat.V2, out var error)) throw new FormatException($"{error} ({Where()})");
             if (game is null)
             {
@@ -430,13 +431,17 @@ public sealed class CheatList
 
     /// <summary>
     /// Text files are one byte per character, like GSPro writes them: Latin-1, except that bytes A1h..DFh are
-    /// half-width katakana (as in Shift-JIS; names cannot hold Latin-1 letters, so nothing else uses them).
+    /// half-width katakana (as in Shift-JIS; names cannot hold Latin-1 letters, so nothing else uses them), and
+    /// the button symbols are their font bytes (9Ch triangle, 9Eh square, see <see cref="NameCodec.Symbols"/>).
     /// </summary>
     public static string FromFileBytes(byte[] bytes)
     {
         var chars = new char[bytes.Length];
         for (int i = 0; i < bytes.Length; i++)
-            chars[i] = bytes[i] is >= 0xA1 and <= 0xDF ? (char)(bytes[i] - 0xA1 + 0xFF61) : (char)bytes[i];
+        {
+            var sym = Array.Find(NameCodec.Symbols, s => s.Byte == bytes[i]);
+            chars[i] = bytes[i] is >= 0xA1 and <= 0xDF ? (char)(bytes[i] - 0xA1 + 0xFF61) : sym.Char != 0 ? sym.Char : (char)bytes[i];
+        }
         return new string(chars);
     }
 
@@ -446,7 +451,8 @@ public sealed class CheatList
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
-            bytes[i] = c is >= '｡' and <= 'ﾟ' ? (byte)(c - 0xFF61 + 0xA1) : c <= 0xFF ? (byte)c : (byte)'?';
+            var sym = Array.Find(NameCodec.Symbols, s => s.Char == c);
+            bytes[i] = c is >= '｡' and <= 'ﾟ' ? (byte)(c - 0xFF61 + 0xA1) : sym.Char != 0 ? sym.Byte : c <= 0xFF ? (byte)c : (byte)'?';
         }
         return bytes;
     }

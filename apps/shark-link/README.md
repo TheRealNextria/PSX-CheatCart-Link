@@ -149,8 +149,11 @@ Names use word tokens:
 | F7h | `Have ` | |
 | F6h | `Key` | |
 
-Other bytes outside printable ASCII (font symbols such as 9Ch and 9Eh) are
-shown as `{9C}`. A new or renamed name is encoded with the longest token at
+The button symbols of the cartridge font are shown as symbols: 9Ch as △
+(triangle) and 9Eh as □ (square); X is written as the letter. Text files hold
+them as those single bytes; `{9C}` and `{9E}` are read too (in
+files and when typed in Edit Cheats). Other bytes outside printable ASCII are
+shown as `{9D}`. A new or renamed name is encoded with the longest token at
 each position. 51 of about 25,000 names in the dumps are stored without tokens
 (mostly in 2.0); they keep their original bytes while unchanged.
 

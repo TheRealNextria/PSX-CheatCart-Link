@@ -14,7 +14,9 @@ public enum ListFormat
 
 /// <summary>
 /// Names in the code list: printable ASCII plus word tokens (bytes F6h..FFh, or F9h..FFh on 1.99), and in V2
-/// half-width katakana (A1h..DFh, Japanese Pro Action Replay 3). Other bytes (cartridge font symbols such as 9Ch / 9Eh) are written as "{9C}" in text, and so is "{" itself.
+/// half-width katakana (A1h..DFh, Japanese Pro Action Replay 3), and the PlayStation button symbols of the
+/// cartridge font (9Ch triangle, 9Eh square; X is written as the letter). Other bytes are written as "{9D}" in
+/// text, and so is "{" itself; "{9C}" / "{9E}" are still read.
 /// </summary>
 public static class NameCodec
 {
@@ -31,6 +33,20 @@ public static class NameCodec
         (0xFF, "INFINITE "), (0xFE, "HEALTH"), (0xFD, "TEAM"), (0xFC, "HAVE "), (0xFB, "UNLIMITED "),
         (0xFA, "MAXIMUM "), (0xF9, "MISSILES"),
     ];
+
+    /// <summary>Button symbols in the cartridge font and the character shown for them.</summary>
+    public static readonly (byte Byte, char Char)[] Symbols = [(0x9C, '△'), (0x9E, '□')];   // triangle, square
+
+    private static int SymbolChar(byte b) => Array.FindIndex(Symbols, s => s.Byte == b) is var i and >= 0 ? Symbols[i].Char : -1;
+    private static int SymbolByte(char c) => Array.FindIndex(Symbols, s => s.Char == c) is var i and >= 0 ? Symbols[i].Byte : -1;
+
+    /// <summary>Replaces "{9C}" / "{9E}" in a typed or loaded name with the button symbols.</summary>
+    public static string ShowSymbols(string name)
+    {
+        foreach (var (b, c) in Symbols)
+            name = name.Replace($"{{{b:X2}}}", c.ToString(), StringComparison.OrdinalIgnoreCase);
+        return name;
+    }
 
     private static (byte Token, string Text)[] Tokens(ListFormat f) => f == ListFormat.V1 ? V1Tokens : V2Tokens;
 
@@ -57,6 +73,7 @@ public static class NameCodec
             int t = Array.FindIndex(tokens, x => x.Token == b);
             if (t >= 0) sb.Append(tokens[t].Text);
             else if (format == ListFormat.V2 && b is >= KanaFirst and <= KanaLast) sb.Append((char)(b + KanaUnicode));
+            else if (SymbolChar(b) is var sym and >= 0) sb.Append((char)sym);
             else if (b is >= 0x20 and < 0x7F && b != '{') sb.Append((char)b);
             else sb.Append('{').Append(b.ToString("X2")).Append('}');
         }
@@ -98,6 +115,12 @@ public static class NameCodec
             if (format == ListFormat.V2 && c >= KanaFirst + KanaUnicode && c <= KanaLast + KanaUnicode)
             {
                 bytes.Add((byte)(c - KanaUnicode));
+                i++;
+                continue;
+            }
+            if (SymbolByte(c) is var symbol and >= 0)
+            {
+                bytes.Add((byte)symbol);
                 i++;
                 continue;
             }

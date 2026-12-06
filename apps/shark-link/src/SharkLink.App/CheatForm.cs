@@ -368,7 +368,7 @@ internal sealed class CheatForm : Form
     {
         if (!_dirty) return true;
         var node = _tree.SelectedNode;
-        var name = _name.Text;
+        var name = NameCodec.ShowSymbols(_name.Text);
         if (name.Trim().Length == 0) return Fail("The name cannot be empty.");
         if (name.Contains('"')) return Fail("The name cannot contain a quote (\").");
         if (!NameCodec.IsValid(name.Trim(), ListFormat.V2, out var nameError)) return Fail(nameError!);
