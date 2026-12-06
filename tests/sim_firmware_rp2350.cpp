@@ -54,6 +54,28 @@ struct FakeSerial {
 #define LPTUSB_SIM
 #include "../firmware-rp2350/LPTUSB_RP2350/LPTUSB_RP2350.ino"
 
+// ---------------- fake Comms Link cartridge (Equalizer menu) ----------------
+// Stands in for the PIO state machine plus the cartridge: answers 'i' with 'd',
+// 'n' with 'o', anything else with AAh, unless it is silent.
+static bool clAlive = true, clPending = false, clPinsPio = false;
+static uint8_t clReply;
+static int clRestarts = 0;
+static bool commsEnter() { commsActive = true; clPinsPio = true; return true; }
+static void commsLeave() { if (commsActive) { commsActive = false; clPinsPio = false; } }
+static void commsRestart() { clPending = false; clRestarts++; }
+static void commsPut(uint8_t b) {
+  if (!clAlive) return;
+  clReply = b == 'i' ? 'd' : b == 'n' ? 'o' : 0xAA;
+  clPending = true;
+}
+static bool commsGet(uint8_t *b, uint32_t *ns) {
+  simMillis++;                          // every poll advances the time
+  if (!clPending) return false;
+  clPending = false;
+  *b = clReply; *ns = 180;
+  return true;
+}
+
 // pin change log, to check the order and spacing of the data lines
 struct PinEvent { uint32_t us; unsigned pin; int v; };
 static std::vector<PinEvent> pinLog;
@@ -394,6 +416,38 @@ int main() {
   CHECK(d == 0xA5, "bidir: back to output shows %02X instead of A5", d);
   send({'Z'});
   printf("bidirectional data: tested\n");
+
+  // 13. Comms Link ('C'): Equalizer handshake, timeout, abort, back to normal pins
+  {
+    send({'C', 'i', 100});
+    int r1 = get(), s1 = get(), l1 = get() | (get() << 8);
+    send({'C', 'n', 100});
+    int r2 = get(), s2 = get(); get(); get();
+    CHECK(r1 == 'd' && s1 == 1 && l1 == 180 && r2 == 'o' && s2 == 1,
+          "comms: handshake %02X/%d (%d ns), %02X/%d", r1, s1, l1, r2, s2);
+    CHECK(commsActive, "comms: not in Comms Link mode after 'C'");
+    send({'?'});
+    while (!Serial.out.empty()) get();
+    CHECK(commsActive, "comms: '?' left Comms Link mode");
+    clAlive = false;
+    int before = clRestarts;
+    send({'C', 'i', 5});
+    int r3 = get(), s3 = get(); get(); get();
+    CHECK(r3 == 0 && s3 == 0 && clRestarts == before + 1, "comms: timeout gave %02X/%d", r3, s3);
+    Serial.in.push_back('C'); Serial.in.push_back('i'); Serial.in.push_back(0); Serial.in.push_back(0x1B);
+    loop();
+    CHECK(Serial.out.size() == 4 && Serial.out[1] == 0, "comms: abort with 0x1B (%zu bytes)", Serial.out.size());
+    while (!Serial.out.empty()) get();
+    clAlive = true;
+    send({'X', 0x47, 0});
+    int r4 = get(), ok4 = get();
+    CHECK(!commsActive && !clPinsPio && r4 == expectByte(0x47) && ok4 == 1,
+          "comms: 'X' after 'C' (active %d, %02X ok=%d)", commsActive, r4, ok4);
+    send({'C', 'i', 100}); get(); get(); get(); get();
+    send({'Z'});
+    CHECK(!commsActive, "comms: 'Z' did not leave Comms Link mode");
+    printf("comms link: tested\n");
+  }
 
   printf(fails ? "\n%d FAILURES\n" : "\nALL OK\n", fails);
   return fails ? 1 : 0;

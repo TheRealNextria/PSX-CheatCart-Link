@@ -35,6 +35,8 @@
 #ifndef LPTUSB_SIM
 #include <hardware/gpio.h>
 #include <hardware/structs/io_bank0.h>
+#include <hardware/pio.h>
+#include <hardware/clocks.h>
 #endif
 
 #define NC -1
@@ -470,6 +472,171 @@ static void xTurboBlock(uint16_t n, uint8_t flags, uint8_t tmo) {
   if (st0 && !st) xIdle();              // failed in this block (not already failed before)
 }
 
+// ---- Comms Link (Datel Equalizer / V2 boards), experimental ----
+// These cartridges expect Datel's ISA "Comms Link" card instead of a printer
+// port (see PROTOCOL.md of the earlier lptusb work):
+//   D0..D7 both ways, DB25 pin 10 = STB (PC -> cartridge, high = "byte ready"),
+//   DB25 pin 11 = ACK (cartridge -> PC, a pulse shorter than 0.5 us while the
+//   cartridge drives its reply on D0..D7).
+// The cartridge starts its next exchange right after the ACK pulse, so STB must
+// drop within that time: the card does it with a 74HC74. Here a PIO state
+// machine does it: byte on D0..D7, STB high, wait for ACK, STB low and release
+// D0..D7 within ~4 cycles, then keep sampling D0..D7 while ACK is high and push
+// the last sample plus the length of the pulse.
+// On the V3 wiring DB25 pin 10 is ACK (GP7) and pin 11 is BUSY (GP6); in Comms
+// Link mode GP7 becomes an output. Every other command ('Z' included) gives the
+// pins back to the normal firmware.
+const int8_t PIN_CL_STB = PIN_ACK;    // DB25 pin 10
+const int8_t PIN_CL_ACK = PIN_BUSY;   // DB25 pin 11
+
+static bool commsActive;
+
+#ifndef LPTUSB_SIM
+static PIO  clPio = pio0;
+static int  clSm = -1;
+static uint clOffset;
+static uint8_t clBase;                // lowest data GPIO; D0..D7 must be 8 consecutive GPIOs
+static uint8_t clShift[8];            // D bit i -> PIO pin index
+
+static bool commsInit() {
+  if (clSm >= 0) return true;
+  int8_t lo = 99, hi = -1;
+  for (uint8_t i = 0; i < 8; i++) {
+    if (PIN_DATA[i] == NC) return false;
+    if (PIN_DATA[i] < lo) lo = PIN_DATA[i];
+    if (PIN_DATA[i] > hi) hi = PIN_DATA[i];
+  }
+  if (hi - lo != 7 || PIN_CL_STB == NC || PIN_CL_ACK == NC) return false;
+  clBase = (uint8_t)lo;
+  for (uint8_t i = 0; i < 8; i++) clShift[i] = (uint8_t)(PIN_DATA[i] - lo);
+
+  static uint16_t ins[18];
+  ins[0]  = pio_encode_pull(false, true);                     // byte from the CPU
+  ins[1]  = pio_encode_out(pio_pins, 8);                      // on D0..D7
+  ins[2]  = pio_encode_mov_not(pio_osr, pio_null);
+  ins[3]  = pio_encode_out(pio_pindirs, 8);                   // D0..D7 outputs
+  ins[4]  = pio_encode_set(pio_y, 31);
+  ins[5]  = pio_encode_jmp_y_dec(5) | pio_encode_delay(31);   // ~7 us setup time
+  ins[6]  = pio_encode_set(pio_pins, 1);                      // STB high
+  ins[7]  = pio_encode_wait_gpio(true, PIN_CL_ACK);           // ACK pulse starts
+  ins[8]  = pio_encode_set(pio_pins, 0);                      // STB low at once
+  ins[9]  = pio_encode_mov(pio_osr, pio_null);
+  ins[10] = pio_encode_out(pio_pindirs, 8);                   // release D0..D7
+  ins[11] = pio_encode_mov_not(pio_x, pio_null);
+  ins[12] = pio_encode_mov(pio_isr, pio_pins);                // sample D0..D7
+  ins[13] = pio_encode_jmp_x_dec(14);                         // count (3 cycles a loop)
+  ins[14] = pio_encode_jmp_pin(12);                           // while ACK is high
+  ins[15] = pio_encode_push(false, true);                     // last sample
+  ins[16] = pio_encode_mov(pio_isr, pio_x);
+  ins[17] = pio_encode_push(false, true);                     // ~loops
+  pio_program_t prog = {};
+  prog.instructions = ins;
+  prog.length = 18;
+  prog.origin = -1;
+  if (!pio_can_add_program(clPio, &prog)) return false;
+  clSm = pio_claim_unused_sm(clPio, false);
+  if (clSm < 0) return false;
+  clOffset = pio_add_program(clPio, &prog);
+
+  pio_sm_config c = pio_get_default_sm_config();
+  sm_config_set_wrap(&c, clOffset, clOffset + 17);
+  sm_config_set_out_pins(&c, clBase, 8);
+  sm_config_set_in_pins(&c, clBase);
+  sm_config_set_set_pins(&c, PIN_CL_STB, 1);
+  sm_config_set_jmp_pin(&c, PIN_CL_ACK);
+  sm_config_set_out_shift(&c, true, false, 32);
+  sm_config_set_clkdiv(&c, 1.0f);
+  pio_sm_init(clPio, clSm, clOffset, &c);
+  return true;
+}
+
+// Put the state machine at the start: STB low, D0..D7 released, FIFOs empty.
+static void commsRestart() {
+  pio_sm_set_enabled(clPio, clSm, false);
+  pio_sm_clear_fifos(clPio, clSm);
+  pio_sm_restart(clPio, clSm);
+  pio_sm_set_pins_with_mask(clPio, clSm, 0, (1u << PIN_CL_STB) | (0xFFu << clBase));
+  pio_sm_set_pindirs_with_mask(clPio, clSm, 1u << PIN_CL_STB,
+                               (1u << PIN_CL_STB) | (0xFFu << clBase));
+  pio_sm_exec(clPio, clSm, pio_encode_jmp(clOffset));
+  pio_sm_set_enabled(clPio, clSm, true);
+}
+
+static bool commsEnter() {
+  if (commsActive) return true;
+  if (!commsInit()) return false;
+  commsRestart();                       // STB low before the pin is handed over
+  pio_gpio_init(clPio, PIN_CL_STB);
+  for (uint8_t i = 0; i < 8; i++) pio_gpio_init(clPio, clBase + i);
+  commsActive = true;
+  return true;
+}
+
+// Back to the normal (SIO) pins; their direction and level are as before.
+static void commsLeave() {
+  if (!commsActive) return;
+  pio_sm_set_enabled(clPio, clSm, false);
+  gpio_set_function(PIN_CL_STB, GPIO_FUNC_SIO);
+  for (uint8_t i = 0; i < 8; i++) gpio_set_function(clBase + i, GPIO_FUNC_SIO);
+  commsActive = false;
+}
+
+static void commsPut(uint8_t b) {
+  uint32_t w = 0;
+  for (uint8_t i = 0; i < 8; i++) if ((b >> i) & 1) w |= 1u << clShift[i];
+  pio_sm_put(clPio, clSm, w);
+}
+
+// true when the reply is in: *b = reply byte, *ns = length of the ACK pulse
+static bool commsGet(uint8_t *b, uint32_t *ns) {
+  if (pio_sm_get_rx_fifo_level(clPio, clSm) < 2) return false;
+  uint32_t s = pio_sm_get(clPio, clSm);
+  uint32_t loops = ~pio_sm_get(clPio, clSm);
+  uint8_t v = 0;
+  for (uint8_t i = 0; i < 8; i++) if ((s >> clShift[i]) & 1) v |= 1 << i;
+  *b = v;
+  uint32_t cycles = 5 + 3 * loops;      // from the ACK edge to the last sample
+  *ns = (uint32_t)((uint64_t)cycles * 1000000000u / clock_get_hz(clk_sys));
+  return true;
+}
+#else
+// defined by the simulation (tests/sim_firmware_rp2350.cpp)
+static bool commsEnter();
+static void commsLeave();
+static void commsRestart();
+static void commsPut(uint8_t b);
+static bool commsGet(uint8_t *b, uint32_t *ns);
+#endif
+
+// 'C' byte tmo: exchange one byte the Comms Link way. tmo in ms, 0 = forever
+// (abort with 0x1B or by closing the port).
+// Reply: byte, status (1 = ok, 0 = timeout/abort, 3 = pins not usable),
+//        ACK pulse length in ns (16 bit, little endian).
+static void commsExchange(uint8_t b, uint8_t tmo) {
+  uint8_t r = 0, st = 0;
+  uint32_t ns = 0;
+  if (!commsEnter()) {
+    st = 3;
+  } else {
+    commsPut(b);
+    uint32_t t0 = millis();
+    for (;;) {
+      if (commsGet(&r, &ns)) { st = 1; break; }
+      if (!Serial.dtr()) break;
+      if (tmo) {
+        if (millis() - t0 >= tmo) break;
+      } else if (Serial.available() && Serial.peek() == 0x1B) {
+        Serial.read();
+        break;
+      }
+    }
+    if (st != 1) { r = 0; ns = 0; commsRestart(); }
+  }
+  if (ns > 0xFFFF) ns = 0xFFFF;
+  uint8_t out[4] = { r, st, (uint8_t)ns, (uint8_t)(ns >> 8) };
+  Serial.write(out, 4);
+}
+
 static int waitByte() {
   uint32_t t = millis();
   while (!Serial.available()) {
@@ -487,7 +654,15 @@ void setup() {
 void loop() {
   while (Serial.available()) {
     int c = Serial.read();
+    if (commsActive && c != 'C' && c != '?' && c != 0x1B)
+      commsLeave();            // every other command uses the normal pins
     switch (c) {
+      case 'C': {
+        int b = waitByte(); if (b < 0) break;
+        int t = waitByte(); if (t < 0) break;
+        commsExchange((uint8_t)b, (uint8_t)t);
+        break;
+      }
       case 'W': {
         int r = waitByte(); if (r < 0) break;
         int v = waitByte(); if (v < 0) break;

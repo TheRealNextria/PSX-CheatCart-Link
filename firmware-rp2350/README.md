@@ -62,6 +62,25 @@ RP2350's GPIO edge detectors latch such pulses in hardware (IO_BANK0 INTR, also
 with the interrupt disabled), so no flip-flop is needed. The firmware has
 `ackEdges()` / `ackEdgesClear()` for this, but no LPTUSB7 command uses them yet.
 
+### Comms Link (Equalizer / V2), experimental
+
+Datel's older cartridges (tested: Equalizer, PCB REF1259) expect the ISA Comms
+Link card: D0–D7 both ways, DB25 pin 10 = STB (PC → cartridge, high = byte
+ready), pin 11 = ACK (a pulse of about 0.5 µs while the cartridge drives its
+reply on D0–D7). Right after the pulse the cartridge starts its next exchange,
+so STB has to drop at once; the card does that with a 74HC74. On the RP2350 a
+PIO state machine does it: no extra parts, and the wiring above already has
+pin 10 on GP7 and pin 11 on GP6 (D0–D7 must be 8 consecutive GPIOs).
+
+`'C' byte tmo` exchanges one byte this way (tmo in ms, 0 = forever, abort with
+1Bh) and returns 4 bytes: reply, status (1 = ok, 0 = timeout/abort, 3 = pins
+not usable), and the ACK pulse length in ns (16 bit, little endian). In this
+mode GP7 is an output; every other command gives the pins back to the normal
+firmware. Not part of the LPTUSB7 protocol yet.
+
+Tested on hardware: the Equalizer menu (switch on) connects with `'i'` → `'d'`,
+`'n'` → `'o'` on the first try; the ACK pulse measures about 490 ns.
+
 ## Timing
 
 The GameShark needs the Pro Micro's slow pin access (see PROTOCOL.md, "Timing").
