@@ -30,7 +30,8 @@ internal sealed partial class MainForm
         SetStatus("Connecting...");
         try
         {
-            _client = await Task.Run(() => GameShark2Client.Connect(ResolvePort(choice), ct), ct);
+            bool eq = IsEqualizerChosen;
+            _client = await Task.Run(() => GameShark2Client.Connect(ResolvePort(choice), ct, eq), ct);
             Settings.LastPort = _client.PortName;
             ShowCart();
             SetStatus(_client.Mode == CartMode.Game ? "Connected (a game is running)" : "Connected");
@@ -47,6 +48,8 @@ internal sealed partial class MainForm
         }
     }
 
+    private bool IsEqualizerChosen => _cartBox.SelectedItem as string == CartEq;
+
     private static string ResolvePort(string choice) => choice == AutoPort
         ? LptUsbLink.FindAdapter() ?? throw new SharkException("No LPTUSB adapter found. Is it plugged in, and are GSPro / X-Link closed?")
         : choice;
@@ -58,15 +61,55 @@ internal sealed partial class MainForm
     private async Task<bool> StartGs2BootAsync()
     {
         var nl = Environment.NewLine;
-        if (MessageBox.Show(this,
-                $"The code list of a GameShark 2.0 – 2.4 can only be read and written while the PS1 starts.{nl}{nl}" +
+        // in a game the program can be started through the cheat engine (the only way on an Equalizer)
+        var inGame = _client as GameShark2Client;
+        if (inGame is not null)
+        {
+            _busy = true;
+            UpdateUi();
+            try
+            {
+                if (await Task.Run(() => inGame.GetMode()) != CartMode.Game) inGame = null;
+            }
+            catch (Exception)
+            {
+                inGame = null;
+            }
+            finally
+            {
+                _busy = false;
+                UpdateUi();
+            }
+        }
+        bool equalizer = IsEqualizerChosen;
+        if (inGame is null && equalizer)
+        {
+            MessageBox.Show(this,
+                $"The Equalizer gives its code list only from a running game (it has no start-up update link).{nl}{nl}" +
+                $"Start a game from the Equalizer menu, click Connect (if not connected), then try again. Shark Link stops " +
+                $"the game, reads the ROM and the code list, and Disconnect restarts the PS1 into the Equalizer menu.",
+                "Equalizer code list", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+        string title = equalizer ? "Equalizer code list" : "GameShark 2.x code list";
+        if (inGame is not null)
+        {
+            if (MessageBox.Show(this,
+                    $"A game is running. Shark Link stops it and takes over the PS1 to read the ROM and the code list " +
+                    $"(black screen). Disconnect restarts the PS1 into the cartridge's menu.{nl}{nl}Continue?",
+                    title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                return false;
+        }
+        else if (MessageBox.Show(this,
+                $"The code list of a GameShark 2.0 – 2.4 is read and written while the PS1 starts.{nl}{nl}" +
                 $"1. Click OK.{nl}" +
                 $"2. Then press the PS1's reset button (or switch it off and on) within 2 minutes, with the cartridge switch ON.{nl}{nl}" +
                 $"The PS1 then waits with a black screen while you work on the code list. Disconnect restarts it into the " +
-                $"GameShark menu.",
-                "GameShark 2.x code list", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                $"GameShark menu.{nl}{nl}" +
+                $"No reset needed when a game runs: start one from the GameShark menu, Connect, then try again.",
+                title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
             return false;
-        _client?.Dispose();
+        if (inGame is null) _client?.Dispose();
         _client = null;
 
         var choice = _portBox.SelectedItem as string ?? AutoPort;
@@ -82,7 +125,17 @@ internal sealed partial class MainForm
         {
             var (session, rom, backup) = await Task.Run(() =>
             {
-                var s = GameShark2Session.Start(ResolvePort(choice), 120_000, new UiProgress<string>(StatusFromWorker), ct);
+                GameShark2Session s;
+                if (inGame is not null)
+                {
+                    StatusFromWorker("Starting the Shark Link program from the game...");
+                    try { s = inGame.StartSession(ct); }
+                    finally { inGame.Dispose(); }    // the link now belongs to the session (or is closed)
+                }
+                else
+                {
+                    s = GameShark2Session.Start(ResolvePort(choice), 120_000, new UiProgress<string>(StatusFromWorker), ct);
+                }
                 try
                 {
                     StatusFromWorker("Reading the GameShark ROM (256 KB, about 20 seconds)...");
@@ -103,8 +156,9 @@ internal sealed partial class MainForm
             Settings.LastPort = session.PortName;
             string version = GameSharkRom.VersionText(rom).Replace("Version ", "");
             var found = GameSharkRom.Find(rom);
-            _cartLabel.Text = $"GameShark {version}  ·  PS1 waits";
-            SetStatus($"Connected: GameShark {version}" +
+            string cart = $"{GameShark2Boot.CartName(rom)} {version}";
+            _cartLabel.Text = $"{cart}  ·  PS1 waits";
+            SetStatus($"Connected: {cart}" +
                       (found is null ? ", no code list found in the ROM" : $", {found.List.Games.Count} games on the cartridge") +
                       $". ROM saved as {Path.GetFileName(backup)}. Disconnect restarts the PS1.");
         }
@@ -136,7 +190,7 @@ internal sealed partial class MainForm
         {
             _busy = false;
             _cartLabel.Text = "Not connected";
-            SetStatus("Disconnected: the PS1 restarts into the GameShark menu.");
+            SetStatus($"Disconnected: the PS1 restarts into the {(IsEqualizerChosen ? "Equalizer" : "GameShark")} menu.");
             UpdateUi();
         }
         await ReconnectGs2MenuAsync();
@@ -150,7 +204,9 @@ internal sealed partial class MainForm
         var ct = _cts.Token;
         _busy = true;
         UpdateUi();
-        SetStatus("The PS1 restarts into the GameShark menu; connecting again...");
+        bool eq = IsEqualizerChosen;
+        string cart = eq ? "Equalizer" : "GameShark";
+        SetStatus($"The PS1 restarts into the {cart} menu; connecting again...");
         try
         {
             _client = await Task.Run(() =>
@@ -161,7 +217,7 @@ internal sealed partial class MainForm
                 {
                     try
                     {
-                        return GameShark2Client.Connect(port, ct);
+                        return GameShark2Client.Connect(port, ct, eq);
                     }
                     catch (SharkException) when (Environment.TickCount64 < until)
                     {
@@ -170,12 +226,12 @@ internal sealed partial class MainForm
                 }
             }, ct);
             ShowCart();
-            SetStatus("Connected to the GameShark menu again.");
+            SetStatus($"Connected to the {cart} menu again.");
         }
         catch (Exception e)
         {
             _client = null;
-            SetStatus("Disconnected. Click Connect when the GameShark menu shows" + (e is OperationCanceledException ? "." : $" ({e.Message})"));
+            SetStatus($"Disconnected. Click Connect when the {cart} menu shows" + (e is OperationCanceledException ? "." : $" ({e.Message})"));
         }
         finally
         {
@@ -268,6 +324,9 @@ internal sealed partial class MainForm
             if (found.Layout.Offset < 0x20000)
                 throw new SharkException($"Writing the code list of a GameShark {found.Layout.Releases} is not supported.");
             image = GameSharkRom.BuildImage(rom, found, list);
+            // the Equalizer menu loads only 0xC000 bytes of list (1F04C000h-1F057FFFh) at start
+            if (GameShark2Boot.CartName(rom) == "Equalizer" && GameSharkRom.Find(image) is { } built && built.ListEnd > 0x38000)
+                throw new SharkException($"The list is {built.ListEnd - found.Layout.Offset:N0} bytes; the Equalizer reads at most 49,152 bytes. Remove some games or cheats.");
             // self-check before anything is sent: the new image must read back as the same list
             var check = GameSharkRom.Find(image)?.List;
             var plain = list.Clone();

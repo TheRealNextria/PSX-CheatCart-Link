@@ -21,9 +21,14 @@ public static class GameShark2Boot
     public const int RomSize = 0x40000;          // two 128 KB chips
     public const uint LoadAddress = 0x80100000;  // above the boot code (80040000 - 80063000)
     public const uint BufferAddress = 0x80110000;
+    public const uint UncachedLoadAddress = LoadAddress | 0x20000000;
 
     /// <summary>Optional trace output.</summary>
     public static Action<string>? Log { get; set; }
+
+    /// <summary>"Equalizer" when the ROM header says so (Datel's name for some 2.x releases), else "GameShark".</summary>
+    public static string CartName(byte[] rom) =>
+        System.Text.Encoding.ASCII.GetString(rom, 0, Math.Min(rom.Length, 0x100)).Contains("EQUALIZER") ? "Equalizer" : "GameShark";
 
     /// <summary>The flash address of a ROM image offset (chip 0 at 1F000000, chip 1 at 1F040000).</summary>
     public static uint FlashAddress(int romOffset) =>
@@ -108,12 +113,22 @@ public static class GameShark2Boot
     ///                          -> 'D', pages written16, pages failed16 (low byte first)
     ///   'Q'                      returns to the boot code: the console restarts into the GameShark menu
     /// </code>
+    /// <paramref name="fromGame"/>: started from the in-game link instead (<see cref="GameShark2Client.StartSession"/>):
+    /// interrupts off first, and 'Q' restarts the console (BFC00000h).
     /// </summary>
-    public static byte[] ServerProgram()
+    public static byte[] ServerProgram(bool fromGame = false)
     {
         const int v0 = 2, v1 = 3, a0 = 4, a1 = 5, a2 = 6, t0 = 8, t1 = 9, t2 = 10, t3 = 11, t4 = 12, t7 = 15,
                   s0 = 16, s1 = 17, s2 = 18, s3 = 19, s5 = 21, s6 = 22, s7 = 23, t8 = 24, t9 = 25, ra = 31;
-        var m = new Mips(LoadAddress);
+        // from a game it runs uncached (A0100000h): the instruction cache may still hold the game's code there
+        var m = new Mips(fromGame ? UncachedLoadAddress : LoadAddress);
+        if (fromGame)
+        {
+            const int at = 1;
+            m.Mfc0(t0, 12); m.Nop();                        // status register: interrupts off (IEc = 0)
+            m.Addiu(at, 0, -2); m.And(t0, t0, at); m.Mtc0(t0, 12); m.Nop();
+            m.Lui(ra, 0xBFC0);                              // 'Q' -> the BIOS reset
+        }
         m.Lui(t3, 0x1F06); m.Lui(t4, 0x1F02);
         m.Addu(s7, ra, 0);
         m.Label("loop");
@@ -234,7 +249,9 @@ public static class GameShark2Boot
 /// <summary>
 /// A connection to a GameShark 2.0 - 2.4 through its boot update link: after the power-on (or reset)
 /// handshake the PC loads <see cref="GameShark2Boot.ServerProgram"/>, which keeps the console waiting
-/// (black screen) and serves reads and flash writes until <see cref="Quit"/>.
+/// (black screen) and serves reads and flash writes until <see cref="Quit"/>. The same program can also
+/// be started from a running game (<see cref="GameShark2Client.StartSession"/>), which is the only way on
+/// a Datel Equalizer: its boot code has no update link.
 /// </summary>
 public sealed class GameShark2Session : IDisposable
 {
@@ -242,6 +259,27 @@ public sealed class GameShark2Session : IDisposable
     private bool _quit;
 
     private GameShark2Session(LptUsbLink link) => _link = link;
+
+    /// <summary>
+    /// Takes over a link on which the server program was just started from a game
+    /// (<see cref="GameShark2Client.StartSession"/>).
+    /// </summary>
+    internal static GameShark2Session Attach(LptUsbLink link)
+    {
+        var s = new GameShark2Session(link);
+        try
+        {
+            s.Ping();
+        }
+        catch (SharkException e)
+        {
+            s._quit = true;                         // nothing to quit: the program did not start
+            link.Dispose();
+            throw new SharkException("The Shark Link program did not start from the game (" + e.Message + "). " +
+                                     "Reset the PS1 to its menu and try again.");
+        }
+        return s;
+    }
 
     public string PortName => _link.PortName;
 
@@ -370,6 +408,9 @@ internal sealed class Mips(uint origin)
     public void Sb(int rt, int off, int rs) => I(0x28, rs, rt, off);
     public void Addu(int rd, int rs, int rt) => R(rs, rt, rd, 0, 0x21);
     public void Or(int rd, int rs, int rt) => R(rs, rt, rd, 0, 0x25);
+    public void And(int rd, int rs, int rt) => R(rs, rt, rd, 0, 0x24);
+    public void Mfc0(int rt, int rd) => _code.Add(0x40000000u | (uint)rt << 16 | (uint)rd << 11);
+    public void Mtc0(int rt, int rd) => _code.Add(0x40800000u | (uint)rt << 16 | (uint)rd << 11);
     public void Xor(int rd, int rs, int rt) => R(rs, rt, rd, 0, 0x26);
     public void Sll(int rd, int rt, int sa) => R(0, rt, rd, sa, 0x00);
     public void Srl(int rd, int rt, int sa) => R(0, rt, rd, sa, 0x02);

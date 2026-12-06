@@ -19,6 +19,7 @@ internal sealed partial class MainForm : Form
     private readonly Label _cartLabel = Lbl("Not connected");
     private const string CartPro = "Pro 3.x";
     private const string Cart2x = "2.0 – 2.4";
+    private const string CartEq = "Equalizer";
 
     // tool row
     private readonly FireButton _memButton = new() { Text = "Memory" };
@@ -109,7 +110,7 @@ internal sealed partial class MainForm : Form
         _header.Paint += (_, e) =>
         {
             Theme.PaintTitle(e.Graphics, "SHARK LINK", new RectangleF(0, 4, _header.Width, 66), 40f, emblemX: true);
-            TextRenderer.DrawText(e.Graphics, "for the GameShark / Action Replay (PlayStation, V3)  ·  via LPTUSB", Font,
+            TextRenderer.DrawText(e.Graphics, "For The GameShark / Action Replay / Equalizer  ·  via LPTUSB", Font,
                 new Rectangle(0, 77, _header.Width, 18), Theme.TextDim, TextFormatFlags.HorizontalCenter);
         };
 
@@ -120,12 +121,13 @@ internal sealed partial class MainForm : Form
         Place(_cartBox, 210, 101);
         Place(_connectButton, 316, 100);
         Place(_cartLabel, 420, 104);
-        _cartBox.Items.AddRange([CartPro, Cart2x]);
-        _cartBox.SelectedItem = Settings.CartType == Cart2x ? Cart2x : CartPro;
+        _cartBox.Items.AddRange([CartPro, Cart2x, CartEq]);
+        _cartBox.SelectedItem = Settings.CartType is Cart2x or CartEq ? Settings.CartType : CartPro;
         _cartBox.SelectedIndexChanged += (_, _) => Settings.CartType = _cartBox.SelectedItem as string;
         _tips.SetToolTip(_cartBox, "Pro 3.x: the Datel V3 cable protocol.\n" +
-                                   "2.0 – 2.4: the Comms Link (RP2350 adapter): main menu or a game. For the code list the PS1 " +
-                                   "restarts once (press reset when asked) and waits until you click Disconnect.");
+                                   "2.0 – 2.4: GameShark 2.x over the Comms Link (RP2350 adapter): main menu or a game. For the code " +
+                                   "list the PS1 restarts once (press reset when asked), or, in a game, Shark Link takes over from it.\n" +
+                                   "Equalizer: Datel Equalizer, the same link. Its code list is only reachable from a running game.");
         _cartLabel.ForeColor = Theme.AccentBright;
 
         // tool row
@@ -214,7 +216,7 @@ internal sealed partial class MainForm : Form
 
         // trainer search
         _sizeBox.Items.AddRange(["8 bit", "16 bit", "32 bit"]);
-        _sizeBox.SelectedIndex = 1;
+        _sizeBox.SelectedIndex = 0;             // 8 bit
         _tips.SetToolTip(_sizeBox, "Size of the value you look for (most games: 8 or 16 bit)");
         _tips.SetToolTip(_beginButton, "Start a new search: read the PS1 RAM (in a game)");
         var tipsFor = new[]
@@ -352,7 +354,7 @@ internal sealed partial class MainForm : Form
             await DisconnectGs2Async();
             return;
         }
-        if (_client is null && _cartBox.SelectedItem as string == Cart2x)
+        if (_client is null && _cartBox.SelectedItem as string is Cart2x or CartEq)
         {
             await ConnectGs2MenuAsync();
             return;

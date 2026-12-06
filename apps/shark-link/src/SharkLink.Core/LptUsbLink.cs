@@ -260,7 +260,16 @@ public sealed class LptUsbLink : IDisposable
                 cmd[i * 3 + 1] = data[pos + i];
                 cmd[i * 3 + 2] = StepTimeoutMs;
             }
-            _port.Write(cmd, 0, cmd.Length);
+            try
+            {
+                _port.Write(cmd, 0, cmd.Length);
+            }
+            catch (Exception e) when (e is IOException or TimeoutException)
+            {
+                // the adapter takes no more commands while it waits for a cartridge that stopped answering
+                throw new SharkException($"The cartridge stopped answering after about {pos} of {data.Length} bytes " +
+                                         "(the PS1 may have crashed: reset it, then Connect again).");
+            }
             var raw = ReadExactly(k * 4, CancellationToken.None, allowAbort: false);
             for (int i = 0; i < k; i++)
             {

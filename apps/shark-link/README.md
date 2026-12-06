@@ -18,7 +18,7 @@ BIOS dump. Test now is not yet tested on hardware.
 
 A **GameShark 2.0 - 2.4** works too, through its 8-bit Comms Link (RP2350-Plus
 adapter, `LPTUSB8` or later): code list download and upload, memory, search and
-memory cards. Tested on hardware with a GameShark 2.2; see
+memory cards. Tested on hardware with a GameShark 2.2 and a Datel Equalizer; see
 [GameShark 2.0 - 2.4](#gameshark-20---24).
 
 ## Which cartridges
@@ -117,7 +117,25 @@ drive (firmware command `C`). The protocol is in `GameShark2Client` and
   (about 3 s per block). Export, import, copy and .mcd images (save) work; a
   write deletes a save with the same name first and is read back and compared.
   The screen has no usable delete or format, so Delete, Format and Write Image
-  are off. An empty slot and no card look the same.
+  are off. An empty slot and no card look the same. Card commands wait up to
+  30 s for the screen while it loads the cards.
+
+### Datel Equalizer
+
+Choose **Equalizer** next to Connect. It has the same Comms Link, menu commands,
+cheat engine and memory card screen (tested: Connect, memory, search, BIOS dump,
+memory cards, code list download), with two differences found in its ROM
+(`equalizer.bin`, "Version 1.0", list at 2C000h):
+
+- Its boot code has **no update link** (no `W` / `R` / `B`). The code list is
+  only reachable from a running game: Download / Upload Codes ask to start one
+  first. The menu loads only C000h bytes of list (1F04C000h-1F057FFFh), so an
+  upload that would end after 38000h is refused. Upload is not tested yet.
+- Its in-game read (1) treats addresses as signed: everything below 1F800000h,
+  BFC00000h included, is read from RAM at `(addr & FFFFFFh) | 80000000h`, which
+  hangs the PS1 for the BIOS. Shark Link sends KSEG0/KSEG1 addresses of the
+  BIOS, scratchpad and I/O as their KUSEG mirror (1FC00000h, ...), which the
+  Equalizer does not remap.
 
 ## Backups
 

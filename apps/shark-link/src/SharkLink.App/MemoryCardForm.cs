@@ -92,7 +92,7 @@ internal sealed class MemoryCardForm : Form
         };
 
         _status.Text = _main.Client is { CardListIsSlow: true }
-            ? "GameShark 2.x: the PS1 must be in the GameShark main menu; it shows its memory card screen while this window is open. " +
+            ? $"{_main.Client.Name}: the PS1 must be in the cartridge's main menu; it shows its memory card screen while this window is open. " +
               "Reading a card reads every save (about 3 s per block). No Delete / Format on this cartridge."
             : "The PS1 must be in the GameShark main menu. Take FreePSXBoot memory cards out first: with one in a slot " +
               "the PS1 hangs when the GameShark reads the cards.";

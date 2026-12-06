@@ -12,6 +12,7 @@ namespace SharkLink;
 ///     1: read: 4 bytes -> 12 34 56 78, then blocks {addr32, len32, len bytes, 8-bit sum} until len 0, then 'O' 'K'
 ///     8: poke byte: addr32, byte          9: write: addr32, len32, 1 byte (ignored), len bytes
 ///     13: leave (the game continues)
+///     14: set a saved register: n, value32 (n 28 = ra: where the handler returns to on 13)
 ///   Memory card screen ("PC in control", opened with main menu 5 then 1; ~5 s to load the cards):
 ///   'I' -> 'D', 'N' -> 'O', cmd -> AAh.  7: nothing (used as a ping)   5, 0 -> 55h: back to the main menu
 ///     6: 32-bit (slot &lt;&lt; 8 | sub) -> 61h
@@ -27,32 +28,47 @@ namespace SharkLink;
 /// </summary>
 public sealed class GameShark2Client : Cartridge
 {
-    private const byte CmdRead = 1, CmdPing = 7, CmdWrite = 9, CmdLeave = 13;
+    private const byte CmdRead = 1, CmdPing = 7, CmdWrite = 9, CmdLeave = 13, CmdSetRegister = 14;
     private const byte MenuJump = 5, ScreenLeave = 5, ScreenCard = 6, ScreenNothing = 7;
     private const byte CardDirectory = 1, CardRead = 2, CardWrite = 4;
 
     /// <summary>Bytes per read block (the cart adds an 8-bit sum to each).</summary>
     public const int ReadBlock = 4096;
 
+    /// <summary>Tries per block when its sum is wrong.</summary>
+    private const int ReadTries = 3;
+
     private readonly LptUsbLink _link;
 
-    private GameShark2Client(LptUsbLink link) => _link = link;
+    private GameShark2Client(LptUsbLink link, bool equalizer)
+    {
+        _link = link;
+        IsEqualizer = equalizer;
+    }
 
     public override string PortName => _link.PortName;
-    public override string Name => "GameShark 2.x";
+
+    /// <summary>A Datel Equalizer (chosen by the user: the link looks the same). It has no boot update link,
+    /// so its code list is only reachable from a game (<see cref="StartSession"/>).</summary>
+    public bool IsEqualizer { get; }
+
+    public override string Name => IsEqualizer ? "Equalizer" : "GameShark 2.x";
+
+    /// <summary>"Equalizer" or "GameShark", for messages.</summary>
+    private string Cart => IsEqualizer ? "Equalizer" : "GameShark";
 
     /// <summary>Optional step log.</summary>
     public static Action<string>? Log { get; set; }
 
     /// <summary>Opens the adapter and finds the cartridge in its main menu or in a game.</summary>
-    public static GameShark2Client Connect(string portName, CancellationToken ct = default)
+    public static GameShark2Client Connect(string portName, CancellationToken ct = default, bool equalizer = false)
     {
         var link = LptUsbLink.Open(portName);
-        var c = new GameShark2Client(link);
+        var c = new GameShark2Client(link, equalizer);
         try
         {
             if (!link.HasCommsLink)
-                throw new SharkException($"The adapter firmware '{link.Firmware}' has no Comms Link. A GameShark 2.x needs the " +
+                throw new SharkException($"The adapter firmware '{link.Firmware}' has no Comms Link. The {c.Name} needs the " +
                                          "RP2350-Plus adapter (LPTUSB8 or later).");
             c.GetMode(ct);
             return c;
@@ -80,9 +96,9 @@ public sealed class GameShark2Client : Cartridge
         } while (r != answer && Environment.TickCount64 < until);
         if (r != answer)
             throw new SharkException(r < 0
-                ? "No answer from the GameShark. Is the PS1 on and showing the GameShark main menu (or a game started from it), " +
-                  "with the cartridge switch on? For the code list Shark Link restarts the PS1 (Download / Upload Codes)."
-                : $"Unexpected answer {r:X2}h instead of 'd' (is this a GameShark 2.x?).");
+                ? $"No answer from the {Cart}. Is the PS1 on and showing the {Cart} main menu (or a game started from it), " +
+                  "with the cartridge switch on?"
+                : $"Unexpected answer {r:X2}h instead of '{(char)answer}' (is this a GameShark 2.x or an Equalizer?).");
         r = _link.CommsExchange([(byte)(screen ? 'N' : 'n')])[0];
         if (r != (screen ? 'O' : 'o')) throw new SharkException($"Unexpected answer {r:X2}h instead of '{(screen ? 'O' : 'o')}' in the handshake.");
     }
@@ -133,8 +149,17 @@ public sealed class GameShark2Client : Cartridge
     private void RequireGame()
     {
         if (Mode != CartMode.Game)
-            throw new SharkException("A game must be running: start one from the GameShark menu, then try again.");
+            throw new SharkException($"A game must be running: start one from the {Cart} menu, then try again.");
     }
+
+    /// <summary>
+    /// The address to send for a read. The Equalizer's cheat engine treats every address below 1F800000h as
+    /// signed, so it sends KSEG0/KSEG1 addresses of the BIOS, scratchpad and I/O (BFC00000h, ...) to RAM at
+    /// (address &amp; FFFFFFh) | 80000000h, which hangs the PS1. Their KUSEG mirror (1FC00000h, ...) is not remapped.
+    /// RAM addresses are left as they are.
+    /// </summary>
+    private static uint ReadAddress(uint address) =>
+        (address & 0x80000000) != 0 && (address & 0x1FFFFFFF) >= 0x1F800000 ? address & 0x1FFFFFFF : address;
 
     /// <summary>1 (in a game): reads memory. Any address can be read, the cartridge's ROM (1F000000h) too.</summary>
     public override byte[][] ReadMemory(IReadOnlyList<(uint Address, int Length)> ranges, IProgress<int>? progress = null, CancellationToken ct = default)
@@ -155,15 +180,30 @@ public sealed class GameShark2Client : Cartridge
             {
                 if (ct.IsCancellationRequested) { cancelled = true; break; }
                 int n = Math.Min(ReadBlock, length - pos);
-                Exchange32(address + (uint)pos);
-                Exchange32((uint)n);
                 int before = done;
-                var part = _link.CommsExchange(new byte[n + 1], progress is null ? null : new Progress<int>(k => progress.Report(before + Math.Min(k, n))));
-                byte sum = 0;
-                for (int k = 0; k < n; k++) sum += part[k];
-                if (part[n] != sum)
-                    throw new SharkException($"Checksum error while reading memory at {address + (uint)pos:X8}h (cartridge {part[n]:X2}h, received {sum:X2}h).");
-                Array.Copy(part, 0, result[i], pos, n);
+                byte[]? good = null, last = null;
+                var errors = new List<string>();
+                // a block with a bad sum is asked for again (the cartridge just sends the next block asked for)
+                for (int attempt = 0; attempt < ReadTries && good is null; attempt++)
+                {
+                    Exchange32(ReadAddress(address + (uint)pos));
+                    Exchange32((uint)n);
+                    var part = _link.CommsExchange(new byte[n + 1], progress is null ? null : new Progress<int>(k => progress.Report(before + Math.Min(k, n))));
+                    byte sum = 0;
+                    for (int k = 0; k < n; k++) sum += part[k];
+                    if (part[n] == sum)
+                    {
+                        good = part;
+                        break;
+                    }
+                    int differ = last is null ? -1 : Enumerable.Range(0, n).Count(k => part[k] != last[k]);
+                    errors.Add($"sum {part[n]:X2}h/{sum:X2}h" + (differ >= 0 ? $", {differ} bytes differ from the try before" : ""));
+                    Log?.Invoke($"read {address + (uint)pos:X8}h: bad sum ({errors[^1]})");
+                    last = part;
+                }
+                if (good is null)
+                    throw new SharkException($"Checksum error while reading memory at {address + (uint)pos:X8}h, {ReadTries} tries ({string.Join("; ", errors)}).");
+                Array.Copy(good, 0, result[i], pos, n);
                 done += n;
             }
         }
@@ -198,6 +238,9 @@ public sealed class GameShark2Client : Cartridge
     /// <summary>Wait after a write before the next card command (the screen reloads that card's directory).</summary>
     public static int CardSettleMs { get; set; } = 2500;
 
+    /// <summary>How long a card command waits for the screen to take the handshake (it may still be loading).</summary>
+    public static int CardBusyWaitMs { get; set; } = 30000;
+
     private bool _inCardScreen;
     private long _cardReadyAt;
 
@@ -231,7 +274,7 @@ public sealed class GameShark2Client : Cartridge
     {
         if (_inCardScreen) return;
         if (GetMode(ct) != CartMode.Menu)
-            throw new SharkException("The memory cards can only be used in the GameShark main menu. Reset the PS1 to the GameShark menu, then try again.");
+            throw new SharkException($"The memory cards can only be used in the {Cart} main menu. Reset the PS1 to the {Cart} menu, then try again.");
         Handshake(3000, ct);
         var r = _link.CommsExchange([MenuJump, 1]);
         if (r[0] != 0 || r[1] != 0) throw new SharkException($"Unexpected answer {r[0]:X2} {r[1]:X2} when opening the memory card screen.");
@@ -262,7 +305,8 @@ public sealed class GameShark2Client : Cartridge
     private void CardCommand(int slot, byte sub, CancellationToken ct)
     {
         if (slot is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(slot));
-        ScreenCommand(ScreenCard, ct);
+        // the screen does not look at the link while it loads the cards (longer on the Equalizer, with full cards)
+        ScreenCommand(ScreenCard, ct, CardBusyWaitMs);
         uint a = Exchange32((uint)(slot << 8 | sub));
         if (a != 0x61) throw new SharkException($"Unexpected answer {a:X8}h to the memory card command.");
     }
@@ -419,7 +463,7 @@ public sealed class GameShark2Client : Cartridge
             for (int pos = 0; pos < data.Length; pos += 128)
             {
                 if (_link.CommsExchangeWait(data[pos], 10000) < 0)
-                    throw new SharkException($"The GameShark stopped answering while writing {name} to slot {slot + 1}.");
+                    throw new SharkException($"The {Cart} stopped answering while writing {name} to slot {slot + 1}.");
                 var part = new byte[128 + 1];
                 data.AsSpan(pos + 1, 63).CopyTo(part);
                 data.AsSpan(pos + 64, 64).CopyTo(part.AsSpan(64));
@@ -435,8 +479,39 @@ public sealed class GameShark2Client : Cartridge
         return 0;
     }
 
+    // ---- the Shark Link program, started from a game ----
+
+    private bool _handedOver;
+
+    /// <summary>
+    /// In a game: writes <see cref="GameShark2Boot.ServerProgram"/> into RAM (9), makes the cheat engine
+    /// return into it (14, ra) and leaves (13). The game stops for good; the program reads the ROM and
+    /// writes the flash like after the boot update link, and its 'Q' restarts the PS1. This client is done
+    /// afterwards (the link belongs to the session; Dispose only lets go of it).
+    /// </summary>
+    public GameShark2Session StartSession(CancellationToken ct = default)
+    {
+        if (GetMode(ct) != CartMode.Game)
+            throw new SharkException($"No game is running: start one from the {Cart} menu first.");
+        var code = GameShark2Boot.ServerProgram(fromGame: true);
+        Command(CmdWrite, ct);
+        Exchange32(GameShark2Boot.LoadAddress);
+        Exchange32((uint)code.Length);
+        _link.CommsExchange([0]);
+        _link.CommsExchange(code);
+        Command(CmdSetRegister, ct);
+        _link.CommsExchange([28]);
+        Exchange32(GameShark2Boot.UncachedLoadAddress);
+        Log?.Invoke($"program written ({code.Length} bytes), ra set, leaving");
+        Command(CmdLeave, ct);
+        _handedOver = true;
+        _inCardScreen = false;
+        return GameShark2Session.Attach(_link);
+    }
+
     public override void Dispose()
     {
+        if (_handedOver) return;
         try { LeaveCardScreen(1000, CancellationToken.None); }
         catch (Exception e) when (e is SharkException or IOException or InvalidOperationException or TimeoutException) { }
         _link.Dispose();
