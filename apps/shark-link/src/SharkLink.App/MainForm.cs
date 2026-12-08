@@ -42,6 +42,7 @@ internal sealed partial class MainForm : Form
 
     // search operation
     private readonly FireButton _beginButton = new() { Text = "Begin" };
+    private readonly FireButton _clearButton = new() { Text = "Clear", Width = 90 };
     private readonly TextBox _possibilities = new()
     {
         ReadOnly = true, Width = 90, BackColor = Theme.Field, ForeColor = Theme.AccentBright,
@@ -153,6 +154,7 @@ internal sealed partial class MainForm : Form
         AddTo(search, _beginButton, 14, 26);
         AddTo(search, Lbl("Size"), 140, 31);
         AddTo(search, _sizeBox, 176, 28);
+        AddTo(search, _clearButton, 314, 26);          // above Different
         AddTo(search, Lbl("Possibilities"), 418, 31);
         AddTo(search, _possibilities, 512, 28);
         for (int i = 0; i < _searchButtons.Length; i++)
@@ -219,6 +221,7 @@ internal sealed partial class MainForm : Form
         _sizeBox.SelectedIndex = 0;             // 8 bit
         _tips.SetToolTip(_sizeBox, "Size of the value you look for (most games: 8 or 16 bit)");
         _tips.SetToolTip(_beginButton, "Start a new search: read the PS1 RAM (in a game)");
+        _tips.SetToolTip(_clearButton, "Throw the current search away (nothing is read). Then Begin, or Value / Ranged straight away");
         var tipsFor = new[]
         {
             "Keep the addresses whose value went up since the last step",
@@ -236,6 +239,7 @@ internal sealed partial class MainForm : Form
             _searchButtons[i].Click += async (_, _) => await SearchStepAsync(op);
         }
         _beginButton.Click += async (_, _) => await BeginSearchAsync();
+        _clearButton.Click += (_, _) => ClearSearch();
         _sizeBox.SelectedIndexChanged += (_, _) =>
         {
             if (_search is not null && (int)_search.Size != SelectedSize switch { SearchSize.Byte => 1, SearchSize.Word => 2, _ => 4 })
@@ -314,6 +318,7 @@ internal sealed partial class MainForm : Form
         _memButton.Enabled = true;              // the window itself also works offline
         _backupsButton.Enabled = !_busy;
         _beginButton.Enabled = !_busy && connected;
+        _clearButton.Enabled = !_busy && _search is not null;
         _sizeBox.Enabled = !_busy;
         for (int i = 0; i < _searchButtons.Length; i++)
         {
@@ -850,6 +855,21 @@ internal sealed partial class MainForm : Form
         }, Math.Max(1, total));
     }
 
+    /// <summary>Clear: the search is thrown away (also the saved one), without reading anything.</summary>
+    private void ClearSearch()
+    {
+        if (_search is not { } s || _busy) return;
+        if (s.Steps > 0 && MessageBox.Show(this, $"Clear the search? The {s.Count:N0} possibilities after {s.Steps} step(s) are lost.",
+                "Clear", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            return;
+        _search = null;
+        try { File.Delete(Settings.SearchFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        ShowResults();
+        UpdateUi();
+        SetStatus("Search cleared. Begin starts a new one; Value or Ranged start one straight away (without Begin).");
+    }
+
     /// <summary>Saves the search state for the next session; returns an error text or null.</summary>
     private static string? SaveSearch(MemorySearch search)
     {
@@ -927,7 +947,7 @@ internal sealed partial class MainForm : Form
             }
             else if (s.Count == 0)
             {
-                _list.Items.Add(new ListViewItem(["", "", "Nothing left. Press Begin to start again."]));
+                _list.Items.Add(new ListViewItem(["", "", "Nothing left. Press Clear (or Begin) to start again."]));
             }
             else if (s.Count > MaxListed)
             {
