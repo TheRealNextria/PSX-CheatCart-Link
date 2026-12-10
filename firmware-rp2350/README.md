@@ -8,10 +8,12 @@ GSPro / GSCC / X-Link 95 shims only check for a minimum version. They all find
 the adapter by sending `?` to every COM port, so the different USB ID does not
 matter.
 
-**Status:** tested with a GameShark Pro 3.2 and Shark Link: connecting and
-downloading the code list (58880 bytes in 2.0 s, checksum OK) work, with the
-adapter found automatically. Xplorer, uploading and the memory functions are
-not yet tested on this board.
+**Status:** tested on hardware with Shark Link (GameShark Pro 3.2) and Xplorer
+Link (Xplorer): all functions work, with the adapter found automatically. The
+code list download (58880 bytes) takes 2.0 s. The 3.3 V outputs are enough for
+both cartridges. The Comms Link command `C` is tested with a Datel Equalizer
+and a GameShark V2 (menu, memory card directory and save read, and memory read
+through the in-game link).
 
 ## Wiring
 
