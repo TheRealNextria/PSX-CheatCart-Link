@@ -20,6 +20,8 @@ through the in-game link).
 Like the Pro Micro adapter: every signal line goes through a **330 Ω resistor**,
 GND is connected directly. No level shifter.
 
+![RP2350-Plus on the adapter PCB, upside down next to the DB25](RP2350.png)
+
 | DB25 pin | Signal | Direction | RP2350-Plus |
 |---|---|---|---|
 | 2 | D0 | PC → cartridge | GP15 |
