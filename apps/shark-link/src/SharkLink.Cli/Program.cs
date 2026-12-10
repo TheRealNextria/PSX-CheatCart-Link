@@ -35,8 +35,8 @@ if (argList.Remove("--log"))
 
 if (argList.Count == 0)
 {
-    Console.WriteLine("usage: sharklink roundtrip <rom|folder>... | parse <rom|codes.bin> <out.txt> | check <in.txt> <out.txt> | image <rom> <list.txt> <out.bin>");
-    Console.WriteLine("       sharklink [--port COMn] info | download <codes.bin> [list.txt] | upload <list.txt|codes.bin> | read <addr> <len> [file] | write <addr> <hex>");
+    Console.WriteLine("usage: sharklink roundtrip <rom|folder>... | parse <rom|codes.bin> <out.txt> | check <in.txt> <out.txt> | image <rom> <list.txt> <out.bin> | romcrypt encrypt|decrypt <in> <out>");
+    Console.WriteLine("       sharklink [--port COMn] info | download <codes.bin> [list.txt] | upload <list.txt|codes.bin> | flash <rom.bin|rom.enc> yes [replace-codes] | read <addr> <len> [file] | write <addr> <hex>");
     return 1;
 }
 
@@ -46,6 +46,19 @@ try
     {
         case "roundtrip" when argList.Count >= 2:
             return RoundTrip.Run(argList.Skip(1));
+
+        case "romcrypt" when argList.Count == 4 && argList[1] is "encrypt" or "decrypt":
+        {
+            // offline: Datel V3 upgrade images (psxgs_p.enc), as tools/datel_enc.py
+            var data = File.ReadAllBytes(argList[2]);
+            var o = argList[1] == "encrypt" ? DatelRom.Encrypt(data) : DatelRom.Decrypt(data);
+            var plain = argList[1] == "encrypt" ? data : o;
+            File.WriteAllBytes(argList[3], o);
+            Console.WriteLine($"{argList[1]}: {o.Length:N0} bytes -> {argList[3]}; " +
+                              (DatelRom.IsPlain(plain) ? $"\"So\" OK, {DatelRom.Brand(plain)}, {GameSharkRom.VersionText(plain)}" : "NO \"So\" at 10h: the cartridge would refuse it") +
+                              $"; self-test {(DatelRom.SelfTest() ? "OK" : "FAILED")}");
+            return 0;
+        }
 
         case "mcdlist" when argList.Count is 2 or 3:
         {
@@ -347,6 +360,21 @@ try
             var list = CheatList.FromCodeBlob(blob);
             Console.WriteLine($"\r{blob.Length:N0} bytes in {sw.Elapsed.TotalSeconds:F1} s, checksum OK: {list.Games.Count} games, {list.CheatCount} cheats, {list.CodeCount} codes");
             if (argList.Count > 2) list.SaveText(argList[2]);
+            break;
+        }
+
+        case "flash" when argList.Count is 3 or 4 && argList[2] == "yes":
+        {
+            // whole ROM upgrade (67h): flash <rom.bin|rom.enc> yes [replace-codes]
+            var (plain, enc) = DatelRom.Load(File.ReadAllBytes(argList[1]));
+            bool keep = !(argList.Count == 4 && argList[3] == "replace-codes");
+            Console.WriteLine($"image: {DatelRom.Brand(plain)}, {GameSharkRom.VersionText(plain)}, {enc.Length:N0} bytes, " +
+                              (keep ? "keep the cartridge's code list" : "use the image's code list"));
+            sw.Restart();
+            gs.UpgradeRom(enc, keep, progress, st => Console.WriteLine($"\r{st}..."), cts.Token);
+            Console.WriteLine($"\rupgraded OK in {sw.Elapsed.TotalSeconds:F0} s; waiting for the restart...");
+            gs.WaitForMenu(TimeSpan.FromSeconds(120), cts.Token);
+            Console.WriteLine($"back in the main menu: {gs.Info?.Summary} (version {gs.Info?.Version:X3}h)");
             break;
         }
 

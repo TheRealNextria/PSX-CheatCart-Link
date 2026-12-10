@@ -62,6 +62,7 @@ internal sealed partial class MainForm : Form
     private readonly FireButton _stateButton = new() { Text = "Get State" };
     private readonly FireButton _editCheatsButton = new() { Text = "Edit Cheats" };
     private readonly FireButton _uploadButton = new() { Text = "Upload Codes" };
+    private readonly FireButton _flashButton = new() { Text = "Flash ROM..." };
     private readonly FireButton _downloadButton = new() { Text = "Download Codes", Width = 120 };
 
     private readonly FireProgress _progress = new();
@@ -165,6 +166,7 @@ internal sealed partial class MainForm : Form
         var control = new FireGroup { Title = "Control" };
         control.SetBounds(18, 494, 624, 100);
         AddTo(control, _stateButton, 14, 26);
+        AddTo(control, _flashButton, 134, 26);
         AddTo(control, _editCheatsButton, 254, 26);
         AddTo(control, _uploadButton, 374, 26);
         AddTo(control, _downloadButton, 494, 26);
@@ -214,6 +216,8 @@ internal sealed partial class MainForm : Form
         _downloadButton.Click += async (_, _) => await DownloadCodesAsync();
         _editCheatsButton.Click += (_, _) => ShowCheats();
         _uploadButton.Click += async (_, _) => await UploadCodesAsync();
+        _flashButton.Click += async (_, _) => await FlashRomAsync();
+        _tips.SetToolTip(_flashButton, "Write a whole new ROM onto a Pro 3.0 - 3.2 (main menu, command 67h): a .bin dump or an .enc upgrade file");
         _cancelButton.Click += (_, _) => _cts?.Cancel();
 
         // trainer search
@@ -313,6 +317,7 @@ internal sealed partial class MainForm : Form
             b.Enabled = !_busy && connected;
         _infoButton.Enabled &= _client is GameSharkClient;
         _downloadButton.Enabled = _uploadButton.Enabled = !_busy && any;
+        _flashButton.Enabled = !_busy && _client is GameSharkClient { Info.Version: >= GameSharkClient.MinUpgradeVersion };
         if (_client?.Info is { SupportsCodeList: false })   // only Pro 3.1 and 3.2 have the code list commands
             _downloadButton.Enabled = _uploadButton.Enabled = false;
         _memButton.Enabled = true;              // the window itself also works offline

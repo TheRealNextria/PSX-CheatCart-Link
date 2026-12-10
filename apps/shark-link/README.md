@@ -66,6 +66,7 @@ new list, for a flash programmer.
 | Mem Card window: both cards, titles and icons, copy, export / import (.PSX), delete, format (main menu) | 73h, 74h, 78h-7Bh | done |
 | Whole-card .mcd images, built from and written as saves (not a raw copy) | 73h, 74h, 78h, 7Ah | done |
 | Dump BIOS (512 KB, version and CRC-32) and the BIOS version in Cart Info (in a game) | 01h | done |
+| Flash a new ROM (Pro 3.0 - 3.2, main menu), see [Flash ROM](#flash-rom) | 67h | done |
 
 ## Memory cards
 
@@ -142,6 +143,36 @@ memory cards, code list download), with two differences found in its ROM
   hangs the PS1 for the BIOS. Shark Link sends KSEG0/KSEG1 addresses of the
   BIOS, scratchpad and I/O as their KUSEG mirror (1FC00000h, ...), which the
   Equalizer does not remap.
+
+## Flash ROM
+
+**Flash ROM...** (Control) writes a whole new ROM to a GameShark Pro 3.0 - 3.2
+or one of its Datel sister cartridges (version 12Ch or later, V3 cable, main
+menu). It uses the cartridge's own upgrade command 67h, the one GSPro uses for
+`psxgs_p.enc`. Tested on hardware: a GameShark Pro 3.2 flashed with the
+GameShark Pro 3.2 and with the Action Replay Pro (UK) 3.2 ROM.
+
+- The file can be a plain ROM dump (`.bin`, 128 - 512 KB) or an encrypted
+  `.enc` such as `psxgs_p.enc`. Shark Link encrypts a plain dump itself and
+  checks the `So` marker at 10h that the cartridge checks too.
+- A ROM of another brand (an Action Replay ROM on a GameShark, ...) and an
+  image with data after 384 KB (512 KB cartridges only) each get their own
+  warning; No is the default.
+- **Keep codes** (Yes): the cartridge keeps its own code list and settings and
+  takes everything else from the image. No: the list in the image replaces
+  them.
+- On a Pro 3.1 / 3.2 the code list is downloaded into
+  `%APPDATA%\SharkLink\backups` first (`codes_before_flash_*`). The ROM itself
+  cannot be backed up over the cable (see [Backups](#backups)).
+- The cartridge receives the image (about a minute), checks the sum, decrypts
+  it, writes and verifies each flash chip and resets. Shark Link waits for the
+  new main menu and shows the new version; with Keep codes it compares the list
+  with the backup.
+
+A flash that goes wrong leaves a cartridge that does not start. Have a recovery
+route ready before flashing, such as Unirom or a flash programmer. The CLI has
+the same functions: `sharklink flash <rom.bin|rom.enc> yes [replace-codes]`,
+and offline `sharklink romcrypt encrypt|decrypt <in> <out>`.
 
 ## Backups
 

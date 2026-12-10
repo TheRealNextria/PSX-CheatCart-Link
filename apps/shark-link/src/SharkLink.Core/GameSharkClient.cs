@@ -85,6 +85,7 @@ public sealed class GameSharkClient : Cartridge
     private const byte CmdResume = 0x64;       // in game: leave the comms handler, the game continues
     private const byte CmdMode = 0x65;         // reply 1 = main menu, 2 = in game (and the game continues)
     private const byte CmdInfo = 0x66;         // menu: console, type, version, text
+    private const byte CmdUpgrade = 0x67;      // menu: whole ROM upgrade (encrypted image), Pro 3.0 - 3.2
     private const byte CmdUploadCodes = 0x7C;  // menu: len32, data, sum32 -> 2 = flash written, 1 = sum error
     private const byte CmdDownloadCodes = 0x7D;// menu: -> len32, data, sum32
     private const byte CmdCardRead = 0x73;     // menu: name[20], slot, len32 -> len bytes of the file (no status)
@@ -486,6 +487,85 @@ public sealed class GameSharkClient : Cartridge
             if (r == 1)
                 throw new SharkException("The GameShark received the codes with a checksum error and did not write them to its flash " +
                                          "(the old list is still there). Try again.");
+        }
+        finally
+        {
+            _link.IdleTimeoutMs = idle;
+        }
+    }
+
+    /// <summary>The upgrade command 67h is in the menus of the Pro 3.0 - 3.2 releases (version 12Ch and up).</summary>
+    public const int MinUpgradeVersion = 0x12C;
+
+    /// <summary>The stages of <see cref="UpgradeRom"/>, for the status line.</summary>
+    public enum UpgradeStage { WaitingForCartridge, Sending, Decrypting, Flashing }
+
+    /// <summary>
+    /// 67h (main menu, Pro 3.0 - 3.2): replaces the whole ROM, as GSPro's "Upgrade" (0x40933d). The cartridge
+    /// decrypts the image, checks it, and writes both flash chips; then it restarts the console.
+    /// <code>
+    ///   sync, G/T, 67h; 55h until the cartridge answers 67h; G/T (no sync); length32 (MSB first); the image
+    ///   (12-bit byte sum); sum low, sum high; keep-codes flag -> 1 = sum OK; 0 (decrypting) -> ?;
+    ///   0 (flashing) -> 1 = upgraded, 0 = flash error
+    /// </code>
+    /// With <paramref name="keepCodes"/> the cartridge puts its current code list (1F01F000h, 5000h bytes) and
+    /// settings (1F03FF00h) into the new image before writing. A failed write leaves no working menu, and so no
+    /// 67h: then only Unirom or a programmer can bring the cartridge back.
+    /// </summary>
+    /// <param name="encrypted">the image as psxgs_p.enc (see <see cref="DatelRom"/>)</param>
+    public void UpgradeRom(byte[] encrypted, bool keepCodes, IProgress<int>? progress = null, Action<UpgradeStage>? stage = null,
+        CancellationToken ct = default)
+    {
+        if (encrypted.Length == 0 || encrypted.Length > DatelRom.MaxSize || encrypted.Length % 4 != 0)
+            throw new SharkException("The ROM image has a size the cartridge cannot take.");
+        if (Info is not { } info || info.Version < MinUpgradeVersion)
+            throw new SharkException("Only the Pro 3.0, 3.1 and 3.2 releases can be upgraded over the cable (command 67h). " +
+                                     "Connect in the cartridge's main menu first.");
+        ct.ThrowIfCancellationRequested();
+        Command(CmdUpgrade);
+        stage?.Invoke(UpgradeStage.WaitingForCartridge);
+        // the menu shows "Upgrade Request Detected" and answers 67h once its receiver runs
+        long until = Environment.TickCount64 + 30_000;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            int r = _link.TryExchange(0x55, LptUsbLink.StepTimeoutMs);
+            if (r == 0x67) break;
+            if (Environment.TickCount64 > until)
+                throw new SharkException("The GameShark did not start its upgrade receiver (no 67h). Nothing was written.");
+        }
+        // G / T again, without the sync byte (GSPro 0x409432 calls only its G/T handshake here)
+        bool inStep = false;
+        for (int i = 0; i < 50 && !inStep; i++)
+        {
+            if (_link.TryExchange((byte)'G', LptUsbLink.StepTimeoutMs) != 'g') continue;
+            inStep = _link.TryExchange((byte)'T', LptUsbLink.StepTimeoutMs) == 't';
+        }
+        if (!inStep) throw new SharkException("The GameShark's upgrade receiver did not answer the handshake. Nothing was written.");
+        stage?.Invoke(UpgradeStage.Sending);
+        int sum = 0;
+        foreach (byte b in encrypted) sum = (sum + b) & 0xFFF;
+        Exchange32((uint)encrypted.Length);
+        _link.Send(encrypted, progress);       // not cancellable: the cartridge waits for every byte
+        _link.Exchange([(byte)sum, (byte)(sum >> 8)]);
+        int ok = _link.Exchange(keepCodes ? (byte)1 : (byte)0);
+        Log?.Invoke($"67h: sum {sum:X3}h, flag -> {ok:X2}");
+        if (ok != 1)
+            throw new SharkException("The GameShark received the ROM image with a checksum error and did not write it " +
+                                     "(the old ROM is still there). Try again.");
+        int idle = _link.IdleTimeoutMs;
+        _link.IdleTimeoutMs = 300_000;          // decrypting (security chip) and writing 512 KB take a while
+        try
+        {
+            stage?.Invoke(UpgradeStage.Decrypting);
+            int p = _link.ExchangeWait(0);
+            Log?.Invoke($"67h: decrypted -> {p:X2}");
+            stage?.Invoke(UpgradeStage.Flashing);
+            int done = _link.ExchangeWait(0);
+            Log?.Invoke($"67h: flashed -> {done:X2}");
+            if (done != 1)
+                throw new SharkException("The GameShark reports a flash error while writing the new ROM. The cartridge may no longer " +
+                                         "start: if it does not, restore it with Unirom or a programmer.");
         }
         finally
         {
