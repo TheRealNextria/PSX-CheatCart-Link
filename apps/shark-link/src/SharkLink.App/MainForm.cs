@@ -98,7 +98,7 @@ internal sealed partial class MainForm : Form
         Text = "Shark Link";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        ClientSize = new Size(740, 790);
+        ClientSize = new Size(720, 650);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         Font = new Font("Segoe UI", 9f);
@@ -108,7 +108,7 @@ internal sealed partial class MainForm : Form
         Icon = Theme.EmblemIcon();
 
         // header with the title
-        _header.SetBounds(0, 0, 740, 96);
+        _header.SetBounds(0, 0, 720, 96);
         _header.Paint += (_, e) =>
         {
             Theme.PaintTitle(e.Graphics, "SHARK LINK", new RectangleF(0, 4, _header.Width, 66), 40f, emblemX: true);
@@ -134,13 +134,13 @@ internal sealed partial class MainForm : Form
 
         // tool row
         Place(_memButton, 18, 142);
-        Place(_infoButton, 158, 142);
-        Place(_cardButton, 298, 142);
-        Place(_biosButton, 438, 142);
-        Place(_backupsButton, 612, 142);
+        Place(_infoButton, 153, 142);
+        Place(_cardButton, 288, 142);
+        Place(_biosButton, 423, 142);
+        Place(_backupsButton, 592, 142);
 
         // search results
-        _list.SetBounds(18, 182, 704, 330);
+        _list.SetBounds(18, 182, 684, 190);
         _list.Columns.Add("Address", 110);
         _list.Columns.Add("Current", 90);
         _list.Columns.Add("History", _list.ClientSize.Width - 200);   // fill: no blank header area
@@ -151,32 +151,32 @@ internal sealed partial class MainForm : Form
 
         // Search Operation
         var search = new FireGroup { Title = "Search Operation" };
-        search.SetBounds(18, 524, 704, 100);
+        search.SetBounds(18, 384, 684, 100);
         AddTo(search, _beginButton, 14, 26);
         AddTo(search, Lbl("Size"), 140, 31);
         AddTo(search, _sizeBox, 176, 28);
-        AddTo(search, _clearButton, 362, 26);          // above Different
-        AddTo(search, Lbl("Possibilities"), 500, 31);
-        AddTo(search, _possibilities, 594, 28);
+        AddTo(search, _clearButton, 353, 26);          // above Different
+        AddTo(search, Lbl("Possibilities"), 485, 31);
+        AddTo(search, _possibilities, 579, 28);
         for (int i = 0; i < _searchButtons.Length; i++)
-            AddTo(search, _searchButtons[i], 14 + i * 116, 62);
+            AddTo(search, _searchButtons[i], 14 + i * 113, 62);
         Controls.Add(search);
 
         // Control
         var control = new FireGroup { Title = "Control" };
-        control.SetBounds(18, 634, 704, 100);
+        control.SetBounds(18, 494, 684, 100);
         AddTo(control, _stateButton, 14, 26);
-        AddTo(control, _flashButton, 153, 26);
-        AddTo(control, _editCheatsButton, 292, 26);
-        AddTo(control, _uploadButton, 431, 26);
-        AddTo(control, _downloadButton, 570, 26);
+        AddTo(control, _flashButton, 148, 26);
+        AddTo(control, _editCheatsButton, 282, 26);
+        AddTo(control, _uploadButton, 416, 26);
+        AddTo(control, _downloadButton, 550, 26);
         Controls.Add(control);
 
         // progress + status
-        _progress.SetBounds(18, 746, 614, 12);
+        _progress.SetBounds(18, 606, 594, 12);
         Controls.Add(_progress);
-        Place(_cancelButton, 642, 740);
-        _status.SetBounds(18, 764, 704, 20);
+        Place(_cancelButton, 622, 600);
+        _status.SetBounds(18, 624, 684, 20);
         _status.AutoSize = false;
         _status.ForeColor = Theme.TextDim;
         Controls.Add(_status);
