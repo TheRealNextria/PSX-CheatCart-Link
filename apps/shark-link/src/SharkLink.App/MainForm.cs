@@ -98,7 +98,7 @@ internal sealed partial class MainForm : Form
         Text = "Shark Link";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        ClientSize = new Size(660, 650);
+        ClientSize = new Size(740, 790);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         Font = new Font("Segoe UI", 9f);
@@ -108,7 +108,7 @@ internal sealed partial class MainForm : Form
         Icon = Theme.EmblemIcon();
 
         // header with the title
-        _header.SetBounds(0, 0, 660, 96);
+        _header.SetBounds(0, 0, 740, 96);
         _header.Paint += (_, e) =>
         {
             Theme.PaintTitle(e.Graphics, "SHARK LINK", new RectangleF(0, 4, _header.Width, 66), 40f, emblemX: true);
@@ -134,13 +134,13 @@ internal sealed partial class MainForm : Form
 
         // tool row
         Place(_memButton, 18, 142);
-        Place(_infoButton, 140, 142);
-        Place(_cardButton, 262, 142);
-        Place(_biosButton, 384, 142);
-        Place(_backupsButton, 532, 142);
+        Place(_infoButton, 158, 142);
+        Place(_cardButton, 298, 142);
+        Place(_biosButton, 438, 142);
+        Place(_backupsButton, 612, 142);
 
         // search results
-        _list.SetBounds(18, 182, 624, 190);
+        _list.SetBounds(18, 182, 704, 330);
         _list.Columns.Add("Address", 110);
         _list.Columns.Add("Current", 90);
         _list.Columns.Add("History", _list.ClientSize.Width - 200);   // fill: no blank header area
@@ -151,32 +151,32 @@ internal sealed partial class MainForm : Form
 
         // Search Operation
         var search = new FireGroup { Title = "Search Operation" };
-        search.SetBounds(18, 384, 624, 100);
+        search.SetBounds(18, 524, 704, 100);
         AddTo(search, _beginButton, 14, 26);
         AddTo(search, Lbl("Size"), 140, 31);
         AddTo(search, _sizeBox, 176, 28);
-        AddTo(search, _clearButton, 314, 26);          // above Different
-        AddTo(search, Lbl("Possibilities"), 418, 31);
-        AddTo(search, _possibilities, 512, 28);
+        AddTo(search, _clearButton, 362, 26);          // above Different
+        AddTo(search, Lbl("Possibilities"), 500, 31);
+        AddTo(search, _possibilities, 594, 28);
         for (int i = 0; i < _searchButtons.Length; i++)
-            AddTo(search, _searchButtons[i], 14 + i * 100, 62);
+            AddTo(search, _searchButtons[i], 14 + i * 116, 62);
         Controls.Add(search);
 
         // Control
         var control = new FireGroup { Title = "Control" };
-        control.SetBounds(18, 494, 624, 100);
+        control.SetBounds(18, 634, 704, 100);
         AddTo(control, _stateButton, 14, 26);
-        AddTo(control, _flashButton, 134, 26);
-        AddTo(control, _editCheatsButton, 254, 26);
-        AddTo(control, _uploadButton, 374, 26);
-        AddTo(control, _downloadButton, 494, 26);
+        AddTo(control, _flashButton, 153, 26);
+        AddTo(control, _editCheatsButton, 292, 26);
+        AddTo(control, _uploadButton, 431, 26);
+        AddTo(control, _downloadButton, 570, 26);
         Controls.Add(control);
 
         // progress + status
-        _progress.SetBounds(18, 606, 534, 12);
+        _progress.SetBounds(18, 746, 614, 12);
         Controls.Add(_progress);
-        Place(_cancelButton, 562, 600);
-        _status.SetBounds(18, 624, 624, 20);
+        Place(_cancelButton, 642, 740);
+        _status.SetBounds(18, 764, 704, 20);
         _status.AutoSize = false;
         _status.ForeColor = Theme.TextDim;
         Controls.Add(_status);
@@ -611,6 +611,7 @@ internal sealed partial class MainForm : Form
             var sw = Stopwatch.StartNew();
             var blob = g.DownloadCodes(p, SetProgressMaximum, ct);
             var secs = sw.Elapsed.TotalSeconds;
+            int leftover = g.LastLeftoverBytes;
             CheatList list;
             try
             {
@@ -624,7 +625,8 @@ internal sealed partial class MainForm : Form
             return () =>
             {
                 CheatStore.SetDownloaded(list, blob);
-                SetStatus($"Downloaded {list.Games.Count} games, {list.CheatCount} cheats, {list.CodeCount} codes ({blob.Length:N0} bytes) in {secs:F1} s");
+                SetStatus($"Downloaded {list.Games.Count} games, {list.CheatCount} cheats, {list.CodeCount} codes ({blob.Length:N0} bytes) in {secs:F1} s" +
+                          (leftover > 0 ? $"; {leftover} bytes of an older list behind it were ignored (the next upload clears them)" : ""));
                 ShowCheats();
             };
         }, 60000);
@@ -701,19 +703,21 @@ internal sealed partial class MainForm : Form
             backup = SaveBackup(old, "codes_before_upload");
             try { CheatList.FromCodeBlob(old).SaveText(Path.ChangeExtension(backup, ".txt")); }
             catch (SharkException) { /* the .bin is the backup */ }
-            if (old.AsSpan().SequenceEqual(blob))
+            if (old.AsSpan().SequenceEqual(blob) && g.LastLeftoverBytes == 0)
                 return () => SetStatus($"The GameShark already has this list: nothing to upload. Backup: {Path.GetFileName(backup)}");
 
+            // the cartridge writes only the bytes it gets: pad with FFh over the end of the old list
+            int clearTo = g.LastListExtent;
             StatusFromWorker("Step 2/3: sending the new list (do not switch off)...");
-            SetProgressMaximum(blob.Length);
-            g.UploadCodes(blob, p, () => StatusFromWorker("Step 2/3: the GameShark writes its flash (do not switch off)..."), ct);
+            SetProgressMaximum(Math.Max(blob.Length, Math.Min(clearTo, GameSharkClient.MaxCodeListSize)));
+            g.UploadCodes(blob, p, () => StatusFromWorker("Step 2/3: the GameShark writes its flash (do not switch off)..."), ct, clearTo);
 
             // the cartridge restarts the console once the flash is written: wait for its main menu
             StatusFromWorker("Step 3/3: the GameShark restarts the console; waiting for its main menu...");
             g.WaitForMenu(TimeSpan.FromSeconds(90), ct);
             StatusFromWorker("Step 3/3: downloading the list again to check it...");
             var back = g.DownloadCodes(p, SetProgressMaximum, CancellationToken.None);
-            bool same = back.AsSpan().SequenceEqual(blob);
+            bool same = back.AsSpan().SequenceEqual(blob) && g.LastLeftoverBytes == 0;
             string? after = same ? null : SaveBackup(back, "codes_after_upload");
             return () =>
             {

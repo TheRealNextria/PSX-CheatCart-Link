@@ -384,13 +384,17 @@ try
                 ? CheatList.LoadText(argList[1]).ToCodeBlob()
                 : File.ReadAllBytes(argList[1]);
             CheatList.FromCodeBlob(blob);                       // check before sending
+            gs.DownloadCodes(progress, null, cts.Token);        // how far the old list reaches: pad over it with FFh
+            Console.WriteLine($"\rold list area in use: {gs.LastListExtent:N0} bytes");
             sw.Restart();
-            gs.UploadCodes(blob, progress, () => Console.WriteLine("\rall sent, the GameShark writes its flash..."), cts.Token);
+            gs.UploadCodes(blob, progress, () => Console.WriteLine("\rall sent, the GameShark writes its flash..."), cts.Token,
+                gs.LastListExtent);
             Console.WriteLine($"upload OK ({blob.Length:N0} bytes in {sw.Elapsed.TotalSeconds:F1} s); waiting for the restart...");
             gs.WaitForMenu(TimeSpan.FromSeconds(90), cts.Token);
             Console.WriteLine("back in the main menu; reading back...");
             var back = gs.DownloadCodes(progress, null, cts.Token);
-            Console.WriteLine(back.AsSpan().SequenceEqual(blob) ? "\rread back: exactly the same" : "\rread back: DIFFERENT!");
+            Console.WriteLine(back.AsSpan().SequenceEqual(blob) && gs.LastLeftoverBytes == 0
+                ? "\rread back: exactly the same" : "\rread back: DIFFERENT!");
             break;
         }
 

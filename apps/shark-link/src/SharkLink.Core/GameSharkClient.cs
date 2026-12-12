@@ -442,7 +442,8 @@ public sealed class GameSharkClient : Cartridge
 
     /// <summary>
     /// 7Dh (main menu): the whole code list as stored in the flash (count32 + games + 00h), checked with
-    /// the cartridge's 32-bit sum. Erased flash (FFh) that some cartridges send after the list is left off. Not cancellable once started: a stopped transfer leaves the cartridge waiting.
+    /// the cartridge's 32-bit sum. Whatever some cartridges send after the list's end byte (erased flash, the
+    /// end of an older list) is left off; see <see cref="LastListExtent"/>. Not cancellable once started: a stopped transfer leaves the cartridge waiting.
     /// </summary>
     public byte[] DownloadCodes(IProgress<int>? progress = null, Action<int>? started = null, CancellationToken ct = default)
     {
@@ -458,17 +459,40 @@ public sealed class GameSharkClient : Cartridge
         uint mine = Sum32(data);
         if (sum != mine)
             throw new SharkException($"Checksum error in the downloaded code list (cartridge {sum:X8}h, received {mine:X8}h). Check the cable and try again.");
-        return CheatList.TrimErasedFill(data);
+        LastListExtent = CheatList.UsedLength(data);
+        var list = CheatList.TrimAfterList(data, out int leftover);
+        LastLeftoverBytes = leftover;
+        return list;
     }
+
+    /// <summary>
+    /// From the last <see cref="DownloadCodes"/>: how far the list area was in use (the list plus any leftover
+    /// bytes of an older list, without the erased flash). An upload pads up to here with FFh to clear them.
+    /// </summary>
+    public int LastListExtent { get; private set; }
+
+    /// <summary>From the last <see cref="DownloadCodes"/>: bytes of an older, longer list behind the list's end byte.</summary>
+    public int LastLeftoverBytes { get; private set; }
 
     /// <summary>
     /// 7Ch (main menu): sends a code list; the cartridge checks the sum, writes its flash and replies 1.
     /// </summary>
     /// <param name="burning">called when all data is sent and the cartridge writes the flash</param>
-    public void UploadCodes(byte[] list, IProgress<int>? progress = null, Action? burning = null, CancellationToken ct = default)
+    /// <param name="clearTo">the cartridge writes only the bytes it gets, so the list is padded with FFh up to
+    /// here to clear the end of an older, longer list (<see cref="LastListExtent"/>)</param>
+    public void UploadCodes(byte[] list, IProgress<int>? progress = null, Action? burning = null, CancellationToken ct = default,
+        int clearTo = 0)
     {
         if (list.Length > MaxCodeListSize)
             throw new SharkException($"The code list is {list.Length:N0} bytes; the GameShark holds at most {MaxCodeListSize:N0}.");
+        int padded = Math.Min(Math.Max(list.Length, clearTo), MaxCodeListSize);
+        if (padded > list.Length)
+        {
+            var buf = new byte[padded];
+            list.CopyTo(buf, 0);
+            buf.AsSpan(list.Length).Fill(0xFF);
+            list = buf;
+        }
         ct.ThrowIfCancellationRequested();
         RequireCodeList();
         Command(CmdUploadCodes);

@@ -138,13 +138,23 @@ public sealed class CheatList
 
     /// <summary>
     /// Some cartridges answer 7Dh with the whole list area (86016 bytes): the list, then erased flash (FFh).
-    /// Returns the blob without that fill, so it compares with what an upload sends.
+    /// After a shorter list was uploaded, the end of the older, longer list is still in the flash behind the
+    /// new 00h end byte (the cartridge writes only the bytes it gets); the cartridge reads the list by its
+    /// counts and ignores it. Returns the list up to and including its end byte, so it compares with what an
+    /// upload sends; <paramref name="leftover"/> is the number of bytes other than FFh after it.
+    /// A blob that is not a valid list comes back unchanged.
     /// </summary>
-    public static byte[] TrimErasedFill(byte[] blob)
+    public static byte[] TrimAfterList(byte[] blob, out int leftover)
     {
+        leftover = 0;
         if (TryParseV2(blob, 0, blob.Length, requireGames: false, out int end) is null || end == blob.Length) return blob;
-        return IsErasedFill(blob, end) ? blob[..end] : blob;
+        var tail = blob.AsSpan(end);
+        leftover = tail.Length - tail.Count((byte)0xFF);
+        return blob[..end];
     }
+
+    /// <summary>Length of the blob without the erased flash (FFh) at its end.</summary>
+    public static int UsedLength(byte[] blob) => blob.AsSpan().LastIndexOfAnyExcept((byte)0xFF) + 1;
 
     private static bool IsErasedFill(byte[] blob, int from) => blob.AsSpan(from).IndexOfAnyExcept((byte)0xFF) < 0;
 
