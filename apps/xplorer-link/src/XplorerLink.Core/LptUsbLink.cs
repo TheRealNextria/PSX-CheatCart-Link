@@ -12,6 +12,8 @@ namespace XplorerLink;
 ///   'W' reg value        write a port register (0 = data, 2 = control)
 ///   '?'                  identification ("LPTUSB7", "LPTUSB8", ...)
 ///   'Z'                  reset the adapter state (not used: see Open)
+///   'o' opts             Xplorer options (LPTUSB9, RP2350; stable time in bits 4-7 in later builds;
+///                        only Xplorer64 Link uses them)
 /// The firmware puts the lines back to idle after a failed or aborted transfer, and
 /// stops waiting when the port is closed (DTR off).
 /// Sends are queued and written in one go before the next read.
@@ -148,6 +150,35 @@ public sealed class LptUsbLink : IDisposable
         Send((byte)(v >> 16));
         Send((byte)(v >> 8));
         Send((byte)v);
+    }
+
+    /// <summary>Xplorer options of the RP2350 firmware ('o', LPTUSB9 or later), kept until the port
+    /// is closed: bit 0 = ACK must be stable before it counts, bit 1 = drive SELECT IN high,
+    /// bits 4-7 = that stable time in us, 1-15 (0 = 10 us; older LPTUSB9 builds ignore these bits
+    /// and always use 10 us). Used by Xplorer64 Link; Xplorer Link does not need them.</summary>
+    public const int MinOptionsVersion = 9;
+
+    public void SetXplorerOptions(byte options)
+    {
+        if (Version < MinOptionsVersion)
+            throw new XplorerException($"The adapter firmware '{Firmware}' has no Xplorer options: LPTUSB9 (RP2350-Plus) or later is needed.");
+        Raw((byte)'o', options);
+        Flush();
+    }
+
+    /// <summary>Reads the status register ('R' 1) like a PC port: bit 6 = ACK, 7 = BUSY inverted,
+    /// 5 = PE, 4 = SLCT, 3 = ERROR. Sends the queued commands first.</summary>
+    public byte ReadStatus()
+    {
+        Flush();
+        _port.Write(new[] { (byte)'R', (byte)1 }, 0, 2);
+        var deadline = Environment.TickCount64 + 1500;
+        while (Environment.TickCount64 < deadline)
+        {
+            try { return (byte)_port.ReadByte(); }
+            catch (TimeoutException) { }
+        }
+        throw new XplorerException("Adapter does not respond (USB connection lost?).");
     }
 
     /// <summary>Writes a port register directly (0 = data, 2 = control).</summary>
